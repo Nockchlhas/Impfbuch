@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b72e6"/>
+      <stop offset="1" stop-color="#1d46a6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#g)"/>
+  <!-- Beleg mit gezacktem Rand -->
+  <path d="M282 196h460v636l-46-30-46 30-46-30-46 30-46-30-46 30-46-30-46 30-46-30-46 30z" fill="#ffffff"/>
+  <rect x="352" y="282" width="200" height="28" rx="14" fill="#d5e1fa"/>
+  <rect x="352" y="346" width="320" height="28" rx="14" fill="#d5e1fa"/>
+  <!-- Euro-Zeichen -->
+  <circle cx="512" cy="566" r="128" fill="#2a5bc8"/>
+  <path d="M566 500a78 78 0 1 0 0 132" fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round"/>
+  <path d="M430 548h112M430 590h104" stroke="#fff" stroke-width="26" stroke-linecap="round"/>
+  <!-- Haken = erstattet -->
+  <circle cx="742" cy="780" r="118" fill="#18a058" stroke="#ffffff" stroke-width="22"/>
+  <path d="m690 780 36 36 70-76" fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -45,3 +45,27 @@ npm test                      # Tests der STIKO-/Reise-Regeln (Node 20+)
 ## Wichtiger Hinweis
 
 Die App ist eine vereinfachte Umsetzung der STIKO-Empfehlungen (Standard-, Indikations- und Reiseimpfungen, Stand 2025/2026) und ersetzt weder den offiziellen Impfausweis noch die ärztliche bzw. reisemedizinische Beratung. Einreisebestimmungen (z. B. Gelbfieber-Nachweis) ändern sich – vor der Reise beim Auswärtigen Amt prüfen.
+
+---
+
+# Arztrechnungen (zweite App im Unterordner `rechnungen/`)
+
+Eigene Web-App unter `https://<dein-github-name>.github.io/Impfbuch/rechnungen/` (eigenes Symbol auf dem Home-Bildschirm). Ersetzt die Excel-Liste „Ärzte-Rechnungen“.
+
+- **Rechnungen:** Foto oder PDF wählen – die App liest Arzt, Datum, Betrag und Rechnungsnummer selbst aus (PDF-Text bzw. Texterkennung mit Tesseract, läuft komplett auf dem iPhone).
+- **Beihilfe und PKV getrennt:** je Rechnung Status (offen / eingereicht / erledigt / nicht einreichen) und beliebig viele (Teil-)Erstattungen.
+- **Bescheide:** Beihilfe-Bescheid oder PKV-Abrechnung hochladen – die App findet die Rechnungen im Bescheid und schlägt die erstatteten Beträge vor.
+- **Übersicht:** was noch einzureichen ist (mit Beihilfe-Frist), worauf du wartest, was noch zu bezahlen ist.
+- **Steuer:** selbst getragene Kosten je Jahr (nach Zahlungsdatum), getrennt nach normalen Krankheitskosten, wegen Beitragsrückerstattung zurückgehaltenen Rechnungen und Medikamenten ohne Verordnung – als PDF/Druck oder CSV.
+- **Beitragsrückerstattung:** rechnet aus, ob sich das Zurückhalten von Rechnungen lohnt.
+- **Privat:** Alle Daten und Belege bleiben auf dem iPhone (IndexedDB). Datensicherung als Datei unter *Mehr*.
+
+| Datei | Inhalt |
+| --- | --- |
+| `rechnungen/js/model.js` | Rechenkern: Erstattungen, offene Posten, Jahressummen, Beitragsrückerstattung, Bescheide |
+| `rechnungen/js/parse.js` | Auswertung des erkannten Texts (Betrag, Datum, Nummer, Arzt; Bescheid-Zuordnung) |
+| `rechnungen/js/importer.js` | Import-Code von Claude / Übernahme der Excel-Liste |
+| `rechnungen/js/report.js` | Steuer-Liste (Druck/PDF, CSV) |
+| `rechnungen/js/ocr.js`, `store.js`, `app.js` | Texterkennung, Speicher, Oberfläche |
+| `rechnungen/vendor/` | Tesseract.js 7 (+ deutsches Sprachpaket) und PDF.js 4 – Apache-2.0 |
+| `tests/rechnungen.test.js` | Tests |

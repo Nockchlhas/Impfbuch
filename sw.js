@@ -1,5 +1,5 @@
 // Service Worker: Offline-Betrieb + Auslieferung der erzeugten Kalenderdatei.
-const VERSION = 'impfbuch-v3';
+const VERSION = 'impfbuch-v4';
 const SHELL = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
   'js/app.js', 'js/data.js', 'js/rules.js', 'js/dates.js', 'js/ics.js', 'js/store.js', 'js/search.js', 'js/importer.js',
@@ -13,7 +13,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== 'impfbuch-dynamic').map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('impfbuch') && k !== VERSION && k !== 'impfbuch-dynamic').map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -23,6 +23,8 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
+  // Die Arztrechnungen-App (Unterordner) hat ihren eigenen Service Worker
+  if (url.pathname.includes('/rechnungen/')) return;
 
   // Von der App erzeugte Kalenderdatei
   if (url.pathname.endsWith('/impfbuch-erinnerungen.ics')) {
