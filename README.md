@@ -8,7 +8,8 @@ Dein gelber Impfausweis als iPhone-App (Web-App/PWA) – mit STIKO-Abgleich, Rei
 - **Impfstatus nach STIKO:** Die App zeigt, was für dein Alter empfohlen ist, was fehlt, was bald abläuft und was überfällig ist (z. B. Tetanus/Diphtherie alle 10 Jahre, einmalig Tdap, MMR für nach 1970 Geborene, ab 60 Grippe/Pneumokokken/Gürtelrose/COVID-19, ab 75 RSV, FSME im Risikogebiet).
 - **Reiseplanung:** Ein oder mehrere Länder wählen (rund 170 Länder) und Reisezeitraum eintragen. Die App zeigt Pflicht- und empfohlene Impfungen (Hepatitis A/B, Typhus, Gelbfieber, Tollwut, Japanische Enzephalitis, Meningokokken ACWY, Polio-Auffrischung, FSME …), prüft, ob deine Impfungen **bis zur Rückkehr** gültig sind, und nennt das Datum, bis zu dem du spätestens geimpft sein solltest.
 - **Erinnerungen:** Mit einem Tipp übernimmst du alle Fälligkeiten in den iPhone-Kalender. Das iPhone meldet sich dann **30 Tage vorher** (Vorlauf in den Einstellungen änderbar: 7/14/30/60/90 Tage) und am Fälligkeitstag – auch wenn die App geschlossen ist.
-- **Privat:** Alle Daten bleiben auf dem iPhone (kein Konto, keine Cloud). Mit „Backup sichern“ kannst du sie z. B. in iCloud Drive ablegen.
+- **Privat:** Die Daten liegen auf dem iPhone. Mit „Backup sichern“ kannst du sie z. B. in iCloud Drive ablegen.
+- **Google Drive (optional):** Unter *Einstellungen → Google Drive* speichert die App die Daten zusätzlich in deinem eigenen Google Drive (Ordner „Impfbuch“, mit täglichem Backup der letzten 30 Tage) und gleicht sie automatisch ab – auch zwischen mehreren Geräten. Dafür richtest du einmalig ein kleines Google-Apps-Skript in deinem Konto ein; die App zeigt die Anleitung und erzeugt das Skript mit einem geheimen Schlüssel. Es gibt keinen fremden Server dazwischen.
 - Funktioniert offline, mit Dark Mode.
 
 ## Auf das iPhone bringen
@@ -39,6 +40,7 @@ npm test                      # Tests der STIKO-/Reise-Regeln (Node 20+)
 | `js/data.js` | Krankheiten, Impfstoffe, Länder mit Reiseimpf-Kennzeichen |
 | `js/rules.js` | Regel-Engine: STIKO-Bewertung, Reise-Check, Erinnerungen |
 | `js/ics.js` | Kalenderdatei (.ics) mit Weckern |
+| `js/sync.js` | Abgleich mit Google Drive und das Google-Apps-Skript |
 | `js/app.js` | Oberfläche |
 | `sw.js` | Offline-Cache und Auslieferung der Kalenderdatei |
 

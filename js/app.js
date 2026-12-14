@@ -4,7 +4,8 @@ import { addDays, de, deLong, diffDays, relative, todayISO, ageAt, parseDateInpu
 import { buildICS } from './ics.js';
 import { suggestVaccines, detectProduct } from './search.js';
 import { parseImport } from './importer.js';
-import { load, save, uid, migrate, emptyState, requestPersistence } from './store.js';
+import { load, save, uid, migrate, emptyState, emptyDrive, requestPersistence } from './store.js';
+import { snapshot, stamp, touchAll, hasData, payloadOf, applyPayload, mergePayloads, runSync, httpTransport, errorText, validUrl, makeKey, appsScript } from './sync.js';
 
 let state = load();
 let today = todayISO();
@@ -28,9 +29,75 @@ const ICON = {
 
 function ctx(at = today) { return makeContext(state, at); }
 
+let snap = snapshot(state); // letzter gespeicherter Stand, um Änderungen zu erkennen
+let editSeq = 0;
+
 function persist() {
+  const changed = stamp(state, snap);
+  if (changed) {
+    snap = snapshot(state);
+    editSeq++;
+    if (driveOn()) state.settings.drive.dirty = true;
+  }
   if (!save(state)) toast('Speichern fehlgeschlagen – Speicher voll?');
   updateBadge();
+  if (changed && driveOn()) scheduleSync();
+}
+
+// ------------------------------------------------------------ Google Drive
+
+const driveOn = () => !!(state.settings.drive.url && state.settings.drive.key);
+let syncing = null, syncAgain = false, syncTimer = null, lastSyncTry = 0;
+
+function scheduleSync(ms = 1500) {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncDrive(), ms);
+}
+
+// Gleicht mit Google Drive ab. Liefert true bei Erfolg.
+async function syncDrive({ manual = false } = {}) {
+  if (!driveOn()) return false;
+  if (syncing) { syncAgain = true; return syncing; }
+  lastSyncTry = Date.now();
+  const seq = editSeq;
+  const d = state.settings.drive;
+  syncing = (async () => {
+    try {
+      const res = await runSync({ local: payloadOf(state), rev: d.rev, dirty: d.dirty }, httpTransport(d.url, d.key));
+      if (!driveOn() || state.settings.drive.key !== d.key) return false; // inzwischen getrennt
+      const editedMeanwhile = editSeq !== seq;
+      if (res.payload) {
+        // Änderungen, die während des Abgleichs gemacht wurden, nicht verlieren
+        state = applyPayload(state, editedMeanwhile ? mergePayloads(payloadOf(state), res.payload) : res.payload);
+        snap = snapshot(state);
+      }
+      Object.assign(state.settings.drive, { rev: res.rev, dirty: editedMeanwhile, lastSync: new Date().toISOString(), lastError: '' });
+      save(state);
+      if (res.payload) { render(); updateBadge(); }
+      else if (currentTab() === 'mehr' && !stack.length) render();
+      if (editedMeanwhile) scheduleSync(300);
+      return true;
+    } catch (e) {
+      state.settings.drive.lastError = errorText(e);
+      save(state);
+      if (manual) toast(state.settings.drive.lastError);
+      if (currentTab() === 'mehr' && !stack.length) render();
+      return false;
+    }
+  })();
+  try { return await syncing; } finally {
+    syncing = null;
+    if (syncAgain) { syncAgain = false; scheduleSync(300); }
+  }
+}
+
+function driveStatusText() {
+  const d = state.settings.drive;
+  if (d.lastError) return `⚠️ ${d.lastError}`;
+  if (!d.lastSync) return 'Verbunden – noch nicht abgeglichen';
+  const t = new Date(d.lastSync);
+  const day = t.toDateString() === new Date().toDateString() ? 'heute' : t.toLocaleDateString('de-DE');
+  return `Abgeglichen ${day}, ${t.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr${d.dirty ? ' · Änderungen warten' : ''}`;
 }
 
 function toast(msg) {
@@ -105,6 +172,7 @@ function onAction(e) {
     case 'import-code': return openImport();
     case 'reset': return resetAll();
     case 'install-help': return openInstallHelp();
+    case 'drive': return driveOn() ? openDrive() : openDriveSetup();
     default:
   }
 }
@@ -270,13 +338,20 @@ function renderSettings() {
   </div>
   <p class="section-foot">Die Kalender-Erinnerungen funktionieren auch, wenn die App geschlossen ist: Du bekommst ${s.leadDays} Tage vorher und am Fälligkeitstag eine Mitteilung. Tipp: Wähle beim Hinzufügen einen eigenen Kalender „Impfbuch“. Nach Änderungen kannst du ihn in der Kalender-App löschen und neu übernehmen – so entstehen keine doppelten Termine.</p>`;
 
+  const d = s.drive;
+  out += `<h2 class="section-title">Speicherort</h2><div class="card list">
+    <button class="row" data-action="drive"><div class="dot tone-${driveOn() ? (d.lastError ? 'orange' : 'green') : 'gray'}"></div><div class="main"><div class="title">Google Drive</div>
+      <div class="meta">${driveOn() ? h(driveStatusText()) : 'Nicht verbunden – tippen zum Einrichten'}</div></div>${chev}</button>
+  </div>
+  <p class="section-foot">${driveOn() ? 'Deine Daten liegen auf diesem iPhone und als Datei im Ordner „Impfbuch“ in deinem Google Drive (mit täglichem Backup). Änderungen werden automatisch abgeglichen.' : 'Mit Google Drive sind deine Daten zusätzlich in deinem eigenen Google-Konto gesichert und auf mehreren Geräten verfügbar.'}</p>`;
+
   out += `<h2 class="section-title">Daten</h2><div class="card list">
     <button class="row" data-action="backup"><div class="dot tone-blue"></div><div class="main"><div class="title">Backup sichern</div><div class="meta">Als Datei, z. B. in iCloud Drive</div></div>${chev}</button>
     <button class="row" data-action="import-code"><div class="dot tone-green"></div><div class="main"><div class="title">Impfungen importieren</div><div class="meta">Import-Code aus eingescannten Impfpass-Fotos</div></div>${chev}</button>
     <button class="row" data-action="import"><div class="dot tone-blue"></div><div class="main"><div class="title">Backup wiederherstellen</div><div class="meta">Ersetzt alle aktuellen Daten</div></div>${chev}</button>
     <button class="row" data-action="reset"><div class="dot tone-red"></div><div class="main"><div class="title" style="color:var(--red)">Alle Daten löschen</div></div></button>
   </div><input type="file" id="import-file" accept="application/json,.json" hidden>
-  <p class="section-foot">Deine Daten bleiben ausschließlich auf diesem iPhone. Sichere regelmäßig ein Backup.</p>`;
+  <p class="section-foot">${driveOn() ? 'Ein Backup als Datei ist zusätzlich jederzeit möglich.' : 'Deine Daten liegen nur auf diesem iPhone. Sichere regelmäßig ein Backup oder verbinde Google Drive.'}</p>`;
 
   out += `<h2 class="section-title">App</h2><div class="card list">
     ${isStandalone() ? '' : `<button class="row" data-action="install-help"><div class="dot tone-green"></div><div class="main"><div class="title">Zum Home-Bildschirm hinzufügen</div><div class="meta">So wird das Impfbuch zur App</div></div>${chev}</button>`}
@@ -877,7 +952,8 @@ async function checkNotify(force = false) {
 // ------------------------------------------------------------ Backup
 
 async function exportBackup() {
-  const data = JSON.stringify({ app: 'impfbuch', exportedAt: new Date().toISOString(), ...state }, null, 2);
+  const { drive, ...settings } = state.settings; // Zugangsdaten gehören nicht in die Backup-Datei
+  const data = JSON.stringify({ app: 'impfbuch', exportedAt: new Date().toISOString(), ...state, settings }, null, 2);
   const file = new File([data], `impfbuch-backup-${today}.json`, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: 'Impfbuch-Backup' }); return; } catch (e) { if (e?.name === 'AbortError') return; }
@@ -900,8 +976,10 @@ function importBackup(e) {
       if (!Array.isArray(data.vaccinations)) throw new Error('format');
       if (!confirm(`Backup mit ${data.vaccinations.length} Impfungen wiederherstellen? Aktuelle Daten werden ersetzt.`)) return;
       const { app, exportedAt, ...rest } = data;
+      const drive = state.settings.drive;
       state = migrate(rest);
-      persist();
+      state.settings.drive = drive;
+      persist(); // gilt als Änderung und wird auch nach Google Drive übertragen
       render();
       toast('Backup wiederhergestellt');
     } catch {
@@ -913,8 +991,12 @@ function importBackup(e) {
 }
 
 function resetAll() {
-  if (!confirm('Wirklich alle Impfungen, Reisen und Einstellungen löschen? Das kann nicht rückgängig gemacht werden.')) return;
+  const msg = driveOn()
+    ? 'Alle Impfungen, Reisen und Einstellungen auf diesem iPhone löschen und Google Drive trennen? Die Datei in deinem Google Drive bleibt erhalten.'
+    : 'Wirklich alle Impfungen, Reisen und Einstellungen löschen? Das kann nicht rückgängig gemacht werden.';
+  if (!confirm(msg)) return;
   state = emptyState();
+  snap = snapshot(state); // kein Lösch-Vermerk: Google Drive bleibt unberührt
   persist();
   render();
   toast('Alle Daten gelöscht');
@@ -938,7 +1020,7 @@ function openImport() {
       <button class="btn secondary block" id="imp-file">Datei wählen …</button>
       <input type="file" id="imp-file-input" accept="application/json,.json,.txt,text/plain" hidden>
     </div>
-    <p class="section-foot">Deine Fotos gehen nur an Claude im Chat. Die App selbst schickt keine Daten weg.</p>`;
+    <p class="section-foot">Deine Fotos gehen nur an Claude im Chat. Die App selbst schickt keine Daten weg${driveOn() ? ' – außer an dein eigenes Google Drive' : ''}.</p>`;
   openSheet({
     title: 'Importieren',
     left: 'Abbrechen',
@@ -1009,6 +1091,129 @@ function openImportPreview(items, onDone) {
   });
 }
 
+// ------------------------------------------------------------ Google Drive: Einrichtung & Status
+
+function openDrive() {
+  const d = state.settings.drive;
+  const body = `<div class="detail-hero"><div style="font-size:44px">☁️</div><h3>Google Drive</h3>
+      <div class="short" style="margin-top:6px" id="dr-status">${h(driveStatusText())}</div></div>
+    <div class="btn-stack"><button class="btn block" id="dr-sync">Jetzt abgleichen</button></div>
+    <h2 class="section-title">Wo liegen die Daten?</h2>
+    <div class="card list"><div class="prose"><p>In deinem Google Drive im Ordner <b>„Impfbuch“</b>: die Datei <b>Impfbuch-Daten.json</b> und im Unterordner <b>„Backups“</b> eine Sicherung pro Tag (die letzten 30 Tage).</p>
+      <p>Auf diesem iPhone bleibt eine Kopie, damit die App auch ohne Internet funktioniert. Änderungen werden beim Öffnen der App und nach jeder Änderung abgeglichen.</p></div></div>
+    <h2 class="section-title">Weiteres Gerät verbinden</h2>
+    <div class="card list">
+      <div class="field stack"><label>Web-App-Adresse</label><input readonly value="${h(d.url)}" style="font-size:13px"></div>
+      <div class="field stack"><label>Schlüssel</label><input readonly value="${h(d.key)}" style="font: 15px ui-monospace, Menlo, monospace"></div>
+    </div>
+    <p class="section-foot">Auf dem anderen Gerät: Impfbuch öffnen → Einstellungen → Google Drive → „Schon eingerichtet?“ und diese beiden Angaben eintragen. Halte den Schlüssel geheim.</p>
+    <div class="btn-stack"><button class="btn danger block" id="dr-off">Google Drive trennen</button></div>
+    <p class="section-foot">Beim Trennen bleiben die Daten auf dem iPhone und in Google Drive erhalten.</p>`;
+  openSheet({
+    title: 'Google Drive',
+    left: 'Fertig',
+    body,
+    onMount(el, entry) {
+      el.querySelector('#dr-sync').addEventListener('click', async (e) => {
+        e.target.disabled = true;
+        e.target.textContent = 'Gleiche ab …';
+        const ok = await syncDrive({ manual: true });
+        e.target.disabled = false;
+        e.target.textContent = 'Jetzt abgleichen';
+        el.querySelector('#dr-status').textContent = driveStatusText();
+        if (ok) toast('Mit Google Drive abgeglichen');
+      });
+      el.querySelector('#dr-off').addEventListener('click', () => {
+        if (!confirm('Verbindung zu Google Drive trennen? Deine Daten bleiben auf dem iPhone und in Google Drive erhalten.')) return;
+        state.settings.drive = emptyDrive();
+        save(state);
+        closeSheet(entry);
+        render();
+        toast('Google Drive getrennt');
+      });
+    },
+  });
+}
+
+function openDriveSetup() {
+  const d = state.settings.drive;
+  if (!d.key) { d.key = makeKey(); save(state); } // bleibt erhalten, falls du zwischendurch die App verlässt
+  const step = (n, html) => `<div class="prose"><p><b>${n}.</b> ${html}</p></div>`;
+  const body = `<div class="detail-hero"><div style="font-size:44px">☁️</div><h3>In Google Drive speichern</h3>
+      <div class="short" style="margin-top:6px">Deine Impfdaten werden als Datei in <b>deinem eigenen</b> Google Drive gespeichert – mit täglichem Backup. Dafür richtest du einmalig ein kleines Speicher-Skript in deinem Google-Konto ein.</div></div>
+    <div class="card" style="margin-top:12px"><div class="hint-box">Am einfachsten geht die Einrichtung (ca. 5 Minuten) am <b>Computer</b>. Schick dir das Skript dazu mit „Skript teilen“ per Mail oder Notiz.</div></div>
+    <h2 class="section-title">Einmalig einrichten</h2>
+    <div class="card list">
+      ${step(1, 'Öffne <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com</a>, melde dich mit deinem Google-Konto an und lege ein <b>neues Projekt</b> an.')}
+      ${step(2, 'Lösche den vorhandenen Text im Editor und füge das Skript ein:')}
+      <div class="btn-stack" style="margin:0;padding:0 16px 12px;grid-template-columns:1fr 1fr">
+        <button class="btn secondary small" id="dr-copy">Skript kopieren</button>
+        <button class="btn secondary small" id="dr-share">Skript teilen</button>
+      </div>
+      <details class="more"><summary class="row"><div class="main"><div class="title" style="font-size:15px">Skript anzeigen</div></div>${chev}</summary>
+        <div class="field stack"><textarea id="dr-script" rows="10" readonly style="font: 11px/1.35 ui-monospace, Menlo, monospace"></textarea></div></details>
+      ${step(3, 'Oben links auf „Unbenanntes Projekt“ tippen, <b>Impfbuch-Speicher</b> nennen und speichern (Disketten-Symbol).')}
+      ${step(4, '<b>Bereitstellen</b> → <b>Neue Bereitstellung</b> → Zahnrad bei „Typ auswählen“ → <b>Web-App</b>. Einstellen: <i>Ausführen als:</i> <b>Ich</b>, <i>Zugriff:</i> <b>Jeder</b>. Dann <b>Bereitstellen</b>.')}
+      ${step(5, '<b>Zugriff autorisieren</b> → dein Konto wählen. Google warnt „App nicht überprüft“, weil es dein eigenes Skript ist: <b>Erweitert</b> → <b>Zu Impfbuch-Speicher (unsicher) wechseln</b> → <b>Zulassen</b>.')}
+      ${step(6, 'Die angezeigte <b>Web-App-URL</b> (endet auf <code>/exec</code>) kopieren und hier einfügen:')}
+      <div class="field stack"><label for="dr-url">Web-App-Adresse</label><input id="dr-url" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="${h(d.url)}"></div>
+    </div>
+    <p class="section-foot">„Zugriff: Jeder“ heißt nur, dass die App das Skript ohne Google-Anmeldung erreicht. Ohne deinen geheimen Schlüssel liefert es keine Daten heraus.</p>
+    <h2 class="section-title">Geheimer Schlüssel</h2>
+    <div class="card list"><div class="field stack"><label for="dr-key">Steht schon im Skript – nur ändern, wenn du ein bestehendes Skript verbindest</label>
+      <input id="dr-key" value="${h(d.key)}" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" style="font: 15px ui-monospace, Menlo, monospace"></div></div>
+    <p class="section-foot"><b>Schon eingerichtet?</b> (z. B. auf einem zweiten Gerät) Dann nur Adresse und Schlüssel des bestehenden Skripts eintragen.</p>
+    <div class="btn-stack"><button class="btn block" id="dr-connect">Verbinden</button></div>`;
+  openSheet({
+    title: 'Google Drive',
+    left: 'Abbrechen',
+    body,
+    onMount(el, entry) {
+      const keyIn = el.querySelector('#dr-key');
+      const ta = el.querySelector('#dr-script');
+      const script = () => appsScript(keyIn.value.trim());
+      ta.value = script();
+      keyIn.addEventListener('input', () => { ta.value = script(); });
+      el.querySelector('#dr-copy').addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(script()); toast('Skript kopiert'); }
+        catch { el.querySelector('details').open = true; ta.focus(); ta.select(); toast('Bitte markierten Text kopieren'); }
+      });
+      el.querySelector('#dr-share').addEventListener('click', async () => {
+        try { await navigator.share({ title: 'Impfbuch-Speicher (Google Apps Script)', text: script() }); }
+        catch (e) { if (e?.name !== 'AbortError') toast('Teilen nicht möglich – bitte „Skript kopieren“ nutzen'); }
+      });
+      el.querySelector('#dr-connect').addEventListener('click', async (e) => {
+        const url = el.querySelector('#dr-url').value.trim();
+        const key = keyIn.value.trim().toUpperCase();
+        if (!validUrl(url)) return toast('Bitte die Web-App-URL einfügen (beginnt mit https://script.google.com/ und endet auf /exec)');
+        if (key.length < 12) return toast('Der Schlüssel ist zu kurz');
+        const btn = e.target;
+        btn.disabled = true;
+        btn.textContent = 'Verbinde …';
+        try {
+          const test = await httpTransport(url, key)({ action: 'get' });
+          if (!test?.ok) throw Object.assign(new Error(), { code: test?.error || 'answer' });
+          const local = hasData(state);
+          if (test.data && local && !confirm('In deinem Google Drive liegen schon Impfbuch-Daten. Sie werden mit den Daten auf diesem iPhone zusammengeführt. Fortfahren?')) return;
+          if (local) touchAll(state);
+          state.settings.drive = { ...emptyDrive(), url, key, dirty: local };
+          save(state);
+          snap = snapshot(state);
+          const ok = await syncDrive({ manual: true });
+          closeSheet(entry);
+          render();
+          if (ok) toast(test.data ? 'Verbunden – Daten aus Google Drive übernommen' : 'Verbunden – Daten in Google Drive gespeichert');
+        } catch (err) {
+          toast(errorText(err));
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Verbinden';
+        }
+      });
+    },
+  });
+}
+
 // ------------------------------------------------------------ Installation
 
 function openInstallHelp(intro) {
@@ -1036,10 +1241,14 @@ if ('serviceWorker' in navigator) {
 render();
 updateBadge();
 checkNotify();
+if (driveOn()) syncDrive();
+window.addEventListener('online', () => { if (driveOn()) syncDrive(); });
 if (!state.profile.birthdate && !state.vaccinations.length && !localStorage.getItem('impfbuch.welcomed')) {
   try { localStorage.setItem('impfbuch.welcomed', '1'); } catch { /* ignore */ }
   setTimeout(() => openProfile(true), 250);
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && todayISO() !== today) { render(); checkNotify(); updateBadge(); }
+  if (document.visibilityState !== 'visible') return;
+  if (todayISO() !== today) { render(); checkNotify(); updateBadge(); }
+  if (driveOn() && Date.now() - lastSyncTry > 30000) syncDrive();
 });
