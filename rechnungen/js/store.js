@@ -97,26 +97,26 @@ export async function storageEstimate() {
 
 // ------------------------------------------------------------ Datensicherung
 
-function bufToB64(buf) {
+export function bufToB64(buf) {
   const bytes = new Uint8Array(buf);
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
 
-function b64ToBuf(b64) {
+export function b64ToBuf(b64) {
   const s = atob(b64);
   const out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
   return out.buffer;
 }
 
-export async function buildBackup(state, withFiles = true) {
+export async function buildBackup(state, withFiles = true, fetchFile = getFile) {
   const files = {};
   if (withFiles) {
     const ids = new Set([...state.invoices.flatMap((i) => i.fileIds), ...state.notices.flatMap((n) => n.fileIds || [])]);
     for (const id of ids) {
-      const f = await getFile(id);
+      const f = await fetchFile(id);
       if (f) files[id] = { type: f.type, name: f.name, data: bufToB64(f.data) };
     }
   }

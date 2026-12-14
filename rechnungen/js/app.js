@@ -7,11 +7,14 @@ import { extractInvoice, extractNotice, matchNotice } from './parse.js';
 import { parseImport, isDuplicate } from './importer.js';
 import { buildReportHTML, buildCSV, GROUPS } from './report.js';
 import {
-  loadState, saveState, putFile, getFile, deleteFile, uid, requestPersistence, buildBackup, restoreBackup, clearAll, storageEstimate,
+  loadState, saveState, putFile, getFile, deleteFile, uid, requestPersistence, buildBackup, restoreBackup, clearAll, storageEstimate, b64ToBuf,
 } from './store.js';
+import { makeSnapshot, stamp, makeCode, parseCode, isScriptUrl, makeKey } from './sync.js';
+import { createSync, errorText } from './drive.js';
 import { de, deLong, todayISO, diffDays, parseDateInput, formatDateTyping } from './dates.js';
 
 let state = emptyState();
+let snap = makeSnapshot(state); // Stand beim letzten Speichern – zum Erkennen von Änderungen
 let today = todayISO();
 const view = document.getElementById('view');
 const ui = { filter: 'all', query: '', taxYear: '' };
@@ -34,8 +37,81 @@ const ICON = {
 };
 
 function persist() {
+  stamp(state, snap);
+  snap = makeSnapshot(state);
   saveState(state).then((ok) => { if (!ok) toast('Speichern fehlgeschlagen – Speicher voll?'); });
   updateBadge();
+  drive.schedule();
+}
+
+// ------------------------------------------------------------ Google Drive
+
+const drive = createSync({
+  getState: () => state,
+  async setState(merged) {
+    const goneBefore = new Set(Object.keys(state.deletedFiles || {}));
+    state = merged;
+    snap = makeSnapshot(state);
+    await saveState(state);
+    for (const id of Object.keys(state.deletedFiles || {})) if (!goneBefore.has(id)) deleteFile(id).catch(() => {});
+    render();
+    updateBadge();
+  },
+  getLocalFile: (id) => getFile(id),
+  fileLabel,
+  onStatus: updateSyncUI,
+});
+
+function fileLabel(id, type = '') {
+  const ext = type === 'application/pdf' ? 'pdf' : type.startsWith('image/') ? 'jpg' : 'dat';
+  const clean = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
+  const inv = state.invoices.find((i) => i.fileIds.includes(id));
+  if (inv) {
+    const n = inv.fileIds.length > 1 ? ` (${inv.fileIds.indexOf(id) + 1})` : '';
+    return { year: (inv.date || '').slice(0, 4) || 'ohne Jahr', name: clean(`${inv.date || 'ohne Datum'} ${inv.provider || 'Rechnung'} ${euro(inv.amount)}${n}`) + `.${ext}` };
+  }
+  const no = state.notices.find((x) => (x.fileIds || []).includes(id));
+  if (no) {
+    const n = no.fileIds.length > 1 ? ` (${no.fileIds.indexOf(id) + 1})` : '';
+    return { year: (no.date || '').slice(0, 4) || 'ohne Jahr', name: clean(`${no.date || 'ohne Datum'} ${no.ins === 'bh' ? 'Beihilfe-Bescheid' : 'PKV-Abrechnung'}${no.number ? ` ${no.number}` : ''}${n}`) + `.${ext}` };
+  }
+  return { year: 'ohne Jahr', name: `${id}.${ext}` };
+}
+
+// Beleg lokal holen – fehlt er (anderes Gerät hat ihn erfasst), aus Google Drive laden
+async function getFileAny(id) {
+  const local = await getFile(id);
+  if (local || !drive.conn) return local;
+  const r = await drive.fetchFile(id);
+  if (!r?.data) return null;
+  const blob = new Blob([b64ToBuf(r.data)], { type: r.type || 'application/octet-stream' });
+  await putFile(id, blob, r.name || '');
+  return getFile(id);
+}
+
+function syncText(st) {
+  if (!drive.conn) return '';
+  const time = (ms) => {
+    if (!ms) return '';
+    const d = new Date(ms);
+    const sameDay = d.toDateString() === new Date().toDateString();
+    return sameDay ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} Uhr` : d.toLocaleDateString('de-DE');
+  };
+  switch (st.state) {
+    case 'busy': case 'idle': return 'Google Drive · wird abgeglichen …';
+    case 'ok': return `Google Drive · gespeichert ${time(st.last)}`;
+    case 'offline': return 'Google Drive · offline – wird nachgeholt';
+    case 'error': return `Google Drive · ${st.error}`;
+    default: return '';
+  }
+}
+
+function updateSyncUI(st = drive.status) {
+  document.querySelectorAll('[data-sync-status]').forEach((el) => {
+    el.textContent = syncText(st);
+    el.className = `sync-line tone-${st.state === 'ok' ? 'green' : st.state === 'error' ? 'red' : st.state === 'offline' ? 'orange' : 'blue'}`;
+    el.hidden = !drive.conn;
+  });
 }
 
 function toast(msg, ms = 2600) {
@@ -164,6 +240,10 @@ function onAction(e) {
     case 'reset': return resetAll();
     case 'install-help': return openInstallHelp();
     case 'chat-help': return openChatHelp();
+    case 'drive-setup': return openDriveSetup();
+    case 'drive-sync': drive.run(); return;
+    case 'drive-code': return openDriveCode();
+    case 'drive-off': return disconnectDrive();
     default:
   }
 }
@@ -174,7 +254,8 @@ function renderStart() {
   const year = today.slice(0, 4);
   const y = yearSummary(state, year);
   const o = openItems(state, today);
-  const head = `<header class="head"><div><h1>Arztrechnungen</h1><p class="sub">${deLong(today)}</p></div></header>
+  const head = `<header class="head"><div><h1>Arztrechnungen</h1><p class="sub">${deLong(today)}</p>
+      <p data-sync-status class="sync-line" ${drive.conn ? '' : 'hidden'}>${h(syncText(drive.status))}</p></div></header>
     <div class="quick">
       <button class="quick-btn" data-action="add-invoice">${ICON.camera}<span>Rechnung<br>hinzufügen</span></button>
       <button class="quick-btn" data-action="add-notice" data-id="bh">${ICON.mail}<span>Bescheid<br>hinzufügen</span></button>
@@ -409,6 +490,20 @@ function renderMore() {
       <button class="row" data-action="import"><div class="main"><div class="title">Import-Code oder Datei einfügen</div><div class="meta">Auch für die alte Excel-Liste</div></div>${chev}</button>
     </div>
 
+    <h2 class="section-title">Google Drive</h2>
+    ${drive.conn ? `<div class="card list">
+      <div class="kv"><span>Status</span><span data-sync-status class="sync-line">${h(syncText(drive.status))}</span></div>
+      <button class="row" data-action="drive-sync"><div class="main"><div class="title">Jetzt abgleichen</div></div>${chev}</button>
+      ${drive.conn.folderUrl ? `<a class="row" href="${h(drive.conn.folderUrl)}" target="_blank" rel="noopener"><div class="main"><div class="title">Ordner in Google Drive öffnen</div><div class="meta">„Arztrechnungen“ mit allen Belegen</div></div>${chev}</a>` : ''}
+      <button class="row" data-action="drive-code"><div class="main"><div class="title">Weiteres Gerät verbinden</div><div class="meta">Code für iPad, zweites iPhone …</div></div>${chev}</button>
+      <button class="row" data-action="drive-off"><div class="main"><div class="title" style="color:var(--red)">Verbindung trennen</div></div></button>
+    </div>
+    <p class="section-foot">Jede Änderung wird automatisch in deinem Google Drive gespeichert. Auf jedem verbundenen Gerät erscheint beim Öffnen der neueste Stand.</p>`
+    : `<div class="card list">
+      <button class="row" data-action="drive-setup"><div class="main"><div class="title">Mit Google Drive verbinden</div><div class="meta">Automatisch speichern, auf mehreren Geräten nutzen</div></div>${chev}</button>
+    </div>
+    <p class="section-foot">Daten und Belege landen in deinem privaten Google Drive im Ordner „Arztrechnungen“. Einmalig ca. 5 Minuten Einrichtung.</p>`}
+
     <h2 class="section-title">Daten</h2>
     <div class="card list">
       <button class="row" data-action="backup"><div class="main"><div class="title">Datensicherung mit Belegen</div><div class="meta">Datei in „Dateien“ oder iCloud Drive sichern</div></div>${chev}</button>
@@ -570,7 +665,7 @@ function filesHTML(files, { add = true, label = 'Beleg hinzufügen' } = {}) {
 async function loadFileMeta(ids) {
   const out = [];
   for (const id of ids) {
-    const f = await getFile(id);
+    const f = await getFileAny(id);
     if (f) out.push({ id, type: f.type, name: f.name, blob: f.blob, url: f.type.startsWith('image/') ? URL.createObjectURL(f.blob) : '' });
   }
   return out;
@@ -1296,12 +1391,145 @@ function openChatHelp() {
   });
 }
 
+// ------------------------------------------------------------ Google Drive einrichten
+
+async function scriptText() {
+  const res = await fetch(new URL('../drive/skript.txt', import.meta.url), { cache: 'no-store' });
+  if (!res.ok) throw new Error('skript');
+  return res.text();
+}
+
+async function copyText(text, okMsg = 'Kopiert') {
+  try { await navigator.clipboard.writeText(text); toast(okMsg); return true; } catch { return false; }
+}
+
+function openDriveSetup() {
+  let mode = 'first';
+  const scriptUrl = new URL('../drive/skript.txt', import.meta.url).href;
+  const firstBody = () => `
+    <div class="card list">
+      <div class="prose"><p><b>1. Skript kopieren.</b> Am einfachsten richtest du es am <b>Computer</b> ein (geht aber auch hier in Safari).</p>
+        <div class="btn-row" style="justify-content:flex-start;padding:10px 0 0"><button class="btn small" id="ds-copy">Skript kopieren</button><button class="btn small secondary" id="ds-share">${ICON.share} Teilen …</button></div>
+        <p class="meta-note">Am Computer öffnen: <span class="mono">${h(scriptUrl.replace(/^https?:\/\//, ''))}</span></p></div>
+      <div class="prose"><p><b>2.</b> <a href="https://script.google.com/create" target="_blank" rel="noopener">script.google.com/create</a> öffnen (mit deinem Google-Konto). Im Editor alles löschen, das Skript einfügen, oben links den Namen „Arztrechnungen-Speicher“ eintragen und speichern (Disketten-Symbol).</p></div>
+      <div class="prose"><p><b>3.</b> Oben rechts <b>„Bereitstellen“ → „Neue Bereitstellung“</b>. Beim Zahnrad <b>„Web-App“</b> wählen. Einstellen: <b>„Ausführen als: Ich“</b> und <b>„Zugriff: Jeder“</b> → <b>„Bereitstellen“</b>.</p></div>
+      <div class="prose"><p><b>4.</b> Google fragt nach der Erlaubnis: <b>„Zugriff autorisieren“</b> → dein Konto wählen → bei „Google hat diese App nicht überprüft“ auf <b>„Erweitert“</b> → <b>„Zu Arztrechnungen-Speicher (unsicher) wechseln“</b> → <b>„Zulassen“</b>. Das ist in Ordnung: Es ist dein eigenes Skript, und es darf nur in deinem Drive speichern.</p></div>
+      <div class="prose"><p><b>5.</b> Die <b>„Web-App-URL“</b> kopieren (beginnt mit <span class="mono">https://script.google.com/macros/s/</span>) und unten einfügen. Vom Computer z. B. per Mail an dich selbst oder über Notizen aufs iPhone holen.</p></div>
+    </div>
+    <h2 class="section-title">Web-App-URL</h2>
+    <div class="card"><div class="field stack"><textarea id="ds-url" rows="3" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" class="mono"></textarea></div></div>
+    <div class="btn-stack"><button class="btn secondary block" id="ds-paste">Aus Zwischenablage einfügen</button><button class="btn block" id="ds-go">Verbinden</button></div>
+    <p class="section-foot">„Zugriff: Jeder“ heißt nur, dass die Adresse ohne Google-Anmeldung erreichbar ist. Ohne den geheimen Schlüssel dieser App kommt niemand an deine Daten – das Skript merkt sich den Schlüssel beim ersten Verbinden.</p>`;
+  const otherBody = () => `
+    <div class="card list">
+      <div class="prose"><p><b>1.</b> Auf dem Gerät, das schon verbunden ist: <b>Mehr → Google Drive → „Weiteres Gerät verbinden“</b> → Code kopieren.</p></div>
+      <div class="prose"><p><b>2.</b> Den Code auf dieses Gerät holen (z. B. über Notizen oder AirDrop) und hier einfügen.</p></div>
+    </div>
+    <h2 class="section-title">Verbindungscode</h2>
+    <div class="card"><div class="field stack"><textarea id="ds-code" rows="4" placeholder="https://script.google.com/macros/s/…/exec#…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" class="mono"></textarea></div></div>
+    <div class="btn-stack"><button class="btn secondary block" id="ds-paste">Aus Zwischenablage einfügen</button><button class="btn block" id="ds-go">Verbinden</button></div>
+    <p class="section-foot">Was schon auf diesem Gerät erfasst ist, bleibt erhalten und wird mit Google Drive zusammengeführt.</p>`;
+  const body = () => `<div class="detail-hero"><div style="font-size:44px">☁️</div><h3>Mit Google Drive verbinden</h3>
+      <div class="short" style="margin-top:6px">Deine Rechnungen und Belege werden automatisch in deinem privaten Google Drive gespeichert – im Ordner „Arztrechnungen“.</div></div>
+    <div class="seg" style="margin:16px 0 4px"><button data-mode="first" aria-pressed="${mode === 'first'}">Erstes Gerät</button><button data-mode="other" aria-pressed="${mode === 'other'}">Weiteres Gerät</button></div>
+    <div id="ds-status"></div>
+    ${mode === 'first' ? firstBody() : otherBody()}`;
+
+  openSheet({
+    title: 'Google Drive',
+    left: 'Abbrechen',
+    body: body(),
+    onMount(el, entry) {
+      const bind = () => {
+        el.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+          mode = b.dataset.mode;
+          el.querySelector('.sheet-body').innerHTML = body();
+          bind();
+        }));
+        el.querySelector('#ds-copy')?.addEventListener('click', async () => {
+          try {
+            const txt = await scriptText();
+            if (!(await copyText(txt, 'Skript kopiert'))) {
+              shareOrDownload(new File([txt], 'Arztrechnungen-Speicher.txt', { type: 'text/plain' }), 'Skript');
+            }
+          } catch { toast('Skript konnte nicht geladen werden – Internet?'); }
+        });
+        el.querySelector('#ds-share')?.addEventListener('click', async () => {
+          try {
+            const txt = await scriptText();
+            shareOrDownload(new File([txt], 'Arztrechnungen-Speicher.txt', { type: 'text/plain' }), 'Skript für Google Drive');
+          } catch { toast('Skript konnte nicht geladen werden – Internet?'); }
+        });
+        const field = el.querySelector('#ds-url') || el.querySelector('#ds-code');
+        el.querySelector('#ds-paste').addEventListener('click', async () => {
+          try { field.value = (await navigator.clipboard.readText()).trim(); } catch { field.focus(); toast('Bitte lange ins Feld tippen und „Einsetzen“ wählen'); }
+        });
+        el.querySelector('#ds-go').addEventListener('click', async () => {
+          const raw = field.value.trim();
+          let conn;
+          if (mode === 'first') {
+            if (!isScriptUrl(raw)) return toast('Das ist keine Web-App-URL (https://script.google.com/macros/s/…/exec)', 3500);
+            conn = { url: raw, key: makeKey(crypto.getRandomValues(new Uint8Array(32))) };
+          } else {
+            conn = parseCode(raw);
+            if (!conn) return toast('Code unvollständig – bitte den ganzen Code kopieren', 3500);
+          }
+          const btn = el.querySelector('#ds-go');
+          btn.disabled = true;
+          btn.textContent = 'Verbinde …';
+          const st = el.querySelector('#ds-status');
+          try {
+            await drive.connect(conn, { first: mode === 'first' });
+            closeSheet(entry);
+            render();
+            toast(drive.status.state === 'ok' ? 'Verbunden – alles in Google Drive gespeichert' : 'Verbunden', 3500);
+          } catch (e) {
+            btn.disabled = false;
+            btn.textContent = 'Verbinden';
+            let msg = errorText(e);
+            if (mode === 'first' && e.code === 'auth') msg = 'Dieses Skript ist schon mit einem anderen Gerät gekoppelt. Wähle oben „Weiteres Gerät“ und nutze den Code von dort.';
+            st.innerHTML = `<div class="card" style="margin-top:12px"><div class="hint-box">${h(msg)}</div></div>`;
+          }
+        });
+      };
+      bind();
+    },
+  });
+}
+
+function openDriveCode() {
+  if (!drive.conn) return;
+  const code = makeCode(drive.conn);
+  openSheet({
+    title: 'Weiteres Gerät',
+    left: 'Fertig',
+    body: `<div class="detail-hero"><div style="font-size:44px">🔑</div><h3>Verbindungscode</h3>
+        <div class="short" style="margin-top:6px">Auf dem anderen Gerät die Arztrechnungen-App öffnen → <b>Mehr → Mit Google Drive verbinden → „Weiteres Gerät“</b> und diesen Code einfügen.</div></div>
+      <div class="card" style="margin-top:16px"><div class="prose mono" style="word-break:break-all;font-size:13px">${h(code)}</div></div>
+      <div class="btn-stack"><button class="btn block" id="dc-copy">Code kopieren</button><button class="btn secondary block" id="dc-share">${ICON.share} Teilen …</button></div>
+      <p class="section-foot">Der Code ist geheim wie ein Passwort: Wer ihn hat, kann deine Rechnungen lesen. Nur an dich selbst schicken (z. B. AirDrop oder Notizen) und danach löschen.</p>`,
+    onMount(el) {
+      el.querySelector('#dc-copy').addEventListener('click', () => copyText(code, 'Code kopiert'));
+      el.querySelector('#dc-share').addEventListener('click', async () => {
+        try { await navigator.share({ text: code }); } catch { /* abgebrochen */ }
+      });
+    },
+  });
+}
+
+function disconnectDrive() {
+  if (!confirm('Verbindung zu Google Drive auf diesem Gerät trennen? Deine Daten bleiben auf diesem Gerät und in Google Drive erhalten, werden aber nicht mehr abgeglichen.')) return;
+  drive.disconnect();
+  render();
+  toast('Verbindung getrennt');
+}
+
 // ------------------------------------------------------------ Datensicherung
 
 async function exportBackup(withFiles) {
   toast('Datensicherung wird erstellt …');
   try {
-    const json = await buildBackup(state, withFiles);
+    const json = await buildBackup(state, withFiles, getFileAny);
     const file = new File([json], `arztrechnungen-${withFiles ? 'sicherung' : 'liste'}-${today}.json`, { type: 'application/json' });
     await shareOrDownload(file, 'Arztrechnungen – Datensicherung');
   } catch (e) {
@@ -1320,8 +1548,9 @@ async function restoreFromFile() {
       throw new Error('format');
     }
     const n = data.state?.invoices?.length || 0;
-    if (!confirm(`Datensicherung mit ${n} Rechnungen wiederherstellen? Alle aktuellen Daten werden ersetzt.`)) return;
+    if (!confirm(`Datensicherung mit ${n} Rechnungen wiederherstellen? Alle aktuellen Daten werden ersetzt${drive.conn ? ' – auch in Google Drive und auf deinen anderen Geräten' : ''}.`)) return;
     state = await restoreBackup(data);
+    persist();
     render();
     updateBadge();
     toast('Datensicherung wiederhergestellt');
@@ -1331,10 +1560,12 @@ async function restoreFromFile() {
 }
 
 async function resetAll() {
-  if (!confirm('Wirklich alle Rechnungen, Bescheide, Belege und Einstellungen löschen? Das kann nicht rückgängig gemacht werden.')) return;
+  if (!confirm(`Wirklich alle Rechnungen, Bescheide, Belege und Einstellungen löschen${drive.conn ? ' – auch in Google Drive und auf deinen anderen Geräten' : ''}? Das kann nicht rückgängig gemacht werden.`)) return;
   await clearAll();
+  const tomb = { deleted: state.deleted, deletedFiles: state.deletedFiles };
   state = emptyState();
-  await saveState(state);
+  Object.assign(state, tomb);
+  persist();
   render();
   updateBadge();
   toast('Alle Daten gelöscht');
@@ -1372,17 +1603,22 @@ if ('serviceWorker' in navigator) {
 
 (async () => {
   state = await loadState();
+  snap = makeSnapshot(state);
   render();
   updateBadge();
   requestPersistence();
+  drive.run();
   const obs = new MutationObserver(() => showStorageInfo());
   obs.observe(view, { childList: true });
   showStorageInfo();
 })();
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && todayISO() !== today) { render(); updateBadge(); }
+  if (document.visibilityState !== 'visible') return;
+  if (todayISO() !== today) { render(); updateBadge(); }
+  drive.schedule(300);
 });
+window.addEventListener('online', () => drive.schedule(300));
 
 // Für Tests im Browser
-window.__arzt = { get state() { return state; }, taxYear, bhDeadline };
+window.__arzt = { get state() { return state; }, get sync() { return drive.status; }, taxYear, bhDeadline };

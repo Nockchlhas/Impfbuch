@@ -1,0 +1,149 @@
+/**
+ * Arztrechnungen – Speicher in deinem Google Drive
+ *
+ * Dieses Skript läuft in DEINEM Google-Konto. Die Arztrechnungen-App auf dem iPhone
+ * schickt ihm deine Daten, und es legt sie in deinem Google Drive im Ordner
+ * „Arztrechnungen“ ab (Belege als PDF/Foto im Unterordner „Belege/<Jahr>“).
+ *
+ * Schutz: Beim ersten Verbinden merkt sich das Skript den geheimen Schlüssel deiner App.
+ * Danach nimmt es nur noch Anfragen mit genau diesem Schlüssel an.
+ * Neu koppeln: im Skript-Editor Projekteinstellungen → Skripteigenschaften → „schluessel“ löschen.
+ *
+ * Nichts an diesem Text ändern – einfach komplett einfügen und als Web-App bereitstellen.
+ */
+
+var ORDNER = 'Arztrechnungen';
+
+function doGet() {
+  return antwort_({ ok: true, app: 'arztrechnungen', version: 1 });
+}
+
+function doPost(e) {
+  var req;
+  try {
+    req = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return antwort_({ ok: false, error: 'format' });
+  }
+  if (!req || typeof req.k !== 'string' || req.k.length < 20) return antwort_({ ok: false, error: 'auth' });
+
+  var props = PropertiesService.getScriptProperties();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var key = props.getProperty('schluessel');
+    if (!key) {
+      if (req.op !== 'init') return antwort_({ ok: false, error: 'not-initialized' });
+      props.setProperty('schluessel', req.k);
+      key = req.k;
+    }
+    if (req.k !== key) return antwort_({ ok: false, error: 'auth' });
+    return antwort_(verarbeite_(req, props));
+  } catch (err) {
+    return antwort_({ ok: false, error: String((err && err.message) || err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function verarbeite_(req, props) {
+  var ordner = ordner_(props);
+  var rev = Number(props.getProperty('rev') || '0');
+
+  switch (req.op) {
+    case 'init':
+    case 'ping':
+      return { ok: true, rev: rev, folderUrl: ordner.getUrl() };
+
+    case 'get': {
+      var datei = datenDatei_(props, ordner, false);
+      var state = datei ? JSON.parse(datei.getBlob().getDataAsString('UTF-8') || 'null') : null;
+      return { ok: true, rev: rev, state: state };
+    }
+
+    case 'put': {
+      if (Number(req.baseRev) !== rev) return { ok: false, error: 'conflict', rev: rev };
+      var d = datenDatei_(props, ordner, true);
+      d.setContent(JSON.stringify(req.state));
+      rev += 1;
+      props.setProperty('rev', String(rev));
+      return { ok: true, rev: rev };
+    }
+
+    case 'files': {
+      var ids = props.getKeys()
+        .filter(function (k) { return k.indexOf('f_') === 0; })
+        .map(function (k) { return k.slice(2); });
+      return { ok: true, ids: ids };
+    }
+
+    case 'putFile': {
+      if (!req.id || !req.data) return { ok: false, error: 'format' };
+      var vorhanden = props.getProperty('f_' + req.id);
+      if (vorhanden) return { ok: true, existed: true };
+      var jahr = String(req.year || 'ohne Jahr');
+      var ziel = unterordner_(unterordner_(ordner, 'Belege'), jahr);
+      var blob = Utilities.newBlob(Utilities.base64Decode(req.data), req.type || 'application/octet-stream', req.name || req.id);
+      var f = ziel.createFile(blob);
+      f.setDescription('arztrechnungen:' + req.id);
+      props.setProperty('f_' + req.id, f.getId());
+      return { ok: true };
+    }
+
+    case 'getFile': {
+      var fid = props.getProperty('f_' + req.id);
+      if (!fid) return { ok: false, error: 'missing' };
+      var file = DriveApp.getFileById(fid);
+      var b = file.getBlob();
+      return { ok: true, type: b.getContentType(), name: file.getName(), data: Utilities.base64Encode(b.getBytes()) };
+    }
+
+    case 'delFile': {
+      var did = props.getProperty('f_' + req.id);
+      if (did) {
+        try { DriveApp.getFileById(did).setTrashed(true); } catch (err) { /* schon weg */ }
+        props.deleteProperty('f_' + req.id);
+      }
+      return { ok: true };
+    }
+
+    default:
+      return { ok: false, error: 'unknown-op' };
+  }
+}
+
+function ordner_(props) {
+  var id = props.getProperty('ordnerId');
+  if (id) {
+    try {
+      var f = DriveApp.getFolderById(id);
+      if (!f.isTrashed()) return f;
+    } catch (err) { /* neu anlegen */ }
+  }
+  var neu = DriveApp.createFolder(ORDNER);
+  props.setProperty('ordnerId', neu.getId());
+  return neu;
+}
+
+function unterordner_(eltern, name) {
+  var it = eltern.getFoldersByName(name);
+  return it.hasNext() ? it.next() : eltern.createFolder(name);
+}
+
+function datenDatei_(props, ordner, anlegen) {
+  var id = props.getProperty('datenId');
+  if (id) {
+    try {
+      var f = DriveApp.getFileById(id);
+      if (!f.isTrashed()) return f;
+    } catch (err) { /* neu anlegen */ }
+  }
+  if (!anlegen) return null;
+  var neu = ordner.createFile('arztrechnungen-daten.json', 'null', MimeType.PLAIN_TEXT);
+  props.setProperty('datenId', neu.getId());
+  return neu;
+}
+
+function antwort_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}

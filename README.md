@@ -60,7 +60,8 @@ Eigene Web-App unter `https://<dein-github-name>.github.io/Impfbuch/rechnungen/`
 - **Übersicht:** was noch einzureichen ist (mit Beihilfe-Frist), worauf du wartest, was noch zu bezahlen ist.
 - **Steuer:** selbst getragene Kosten je Jahr (nach Zahlungsdatum), getrennt nach normalen Krankheitskosten, wegen Beitragsrückerstattung zurückgehaltenen Rechnungen und Medikamenten ohne Verordnung – als PDF/Druck oder CSV.
 - **Beitragsrückerstattung:** rechnet aus, ob sich das Zurückhalten von Rechnungen lohnt.
-- **Privat:** Alle Daten und Belege bleiben auf dem iPhone (IndexedDB). Datensicherung als Datei unter *Mehr*.
+- **Privat:** Alle Daten und Belege liegen auf dem iPhone (IndexedDB). Datensicherung als Datei unter *Mehr*.
+- **Google Drive (optional):** Über ein eigenes Google-Apps-Skript (`rechnungen/drive/skript.txt`, wird im eigenen Google-Konto als Web-App bereitgestellt) landen Daten und Belege im eigenen Drive-Ordner „Arztrechnungen“. Mehrere Geräte gleichen sich darüber ab (je Eintrag gewinnt die neueste Änderung). Einrichtung in der App unter *Mehr → Google Drive*.
 
 | Datei | Inhalt |
 | --- | --- |
@@ -70,4 +71,6 @@ Eigene Web-App unter `https://<dein-github-name>.github.io/Impfbuch/rechnungen/`
 | `rechnungen/js/report.js` | Steuer-Liste (Druck/PDF, CSV) |
 | `rechnungen/js/ocr.js`, `store.js`, `app.js` | Texterkennung, Speicher, Oberfläche |
 | `rechnungen/vendor/` | Tesseract.js 7 (+ deutsches Sprachpaket) und PDF.js 4 – Apache-2.0 |
-| `tests/rechnungen.test.js` | Tests |
+| `rechnungen/drive/skript.txt` | Google-Apps-Skript für die Drive-Speicherung |
+| `rechnungen/js/sync.js`, `drive.js` | Abgleich mehrerer Geräte, Verbindung zum Skript |
+| `tests/rechnungen.test.js`, `tests/rechnungen-drive.test.js` | Tests (Drive-Tests mit nachgebautem Google-Skript-Umfeld in `tests/helpers/gas-mock.cjs`) |
