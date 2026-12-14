@@ -7,6 +7,7 @@
 ## Projekt
 - iPhone-Web-App (PWA) ohne Build-Schritt: `index.html`, `css/`, `js/`, `sw.js`, `manifest.webmanifest`, `icons/`.
 - Zweite App **Arztrechnungen** im Ordner `rechnungen/` (eigener `sw.js` mit eigener `VERSION`, eigene Tests `tests/rechnungen.test.js`). Siehe Abschnitt unten.
+- Arztrechnungen speichern optional in Google Drive über das Apps-Skript `rechnungen/drive/skript.txt` (Abgleich: `rechnungen/js/sync.js`, `drive.js`). Ändert sich das Skript, muss der Nutzer es in script.google.com neu einfügen und eine **neue Version bereitstellen** – darauf hinweisen.
 - Medizinische Logik: `js/data.js` (Impfstoffe, Länder), `js/rules.js` (STIKO-Regeln, Reise-Check), `js/search.js` (Namenssuche).
 - Tests: `npm test` (Node 22) – vor jedem Push ausführen.
 - Wenn sich App-Dateien ändern, in `sw.js` die Konstante `VERSION` erhöhen, damit das iPhone die neue Version lädt (bei der Rechnungs-App: `rechnungen/sw.js`).

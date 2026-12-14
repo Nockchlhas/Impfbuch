@@ -411,3 +411,9 @@ details.more[open] > summary .chev { transform: rotate(90deg); }
   .report table.sum .total td { font-weight: 700; border-top: 1pt solid #000; }
   .report table.sum .sub td { color: #444; font-size: 9pt; }
 }
+
+.sync-line { margin: 4px 0 0; font-size: 13px; font-weight: 500; color: var(--tone, var(--muted)); }
+.kv .sync-line { margin: 0; font-size: 14px; white-space: normal !important; }
+.mono { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+.meta-note { font-size: 13px; color: var(--muted); margin-top: 8px !important; word-break: break-all; }
+a.row { color: inherit; }

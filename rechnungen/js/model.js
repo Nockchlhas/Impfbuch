@@ -34,7 +34,7 @@ export function defaultSettings() {
 }
 
 export function emptyState() {
-  return { version: 1, settings: defaultSettings(), invoices: [], notices: [] };
+  return { version: 1, settings: defaultSettings(), invoices: [], notices: [], deleted: {}, deletedFiles: {} };
 }
 
 export function emptyInvoice() {
@@ -73,6 +73,8 @@ export function migrate(data) {
     settings,
     invoices: Array.isArray(data?.invoices) ? data.invoices.map(normalizeInvoice) : [],
     notices: Array.isArray(data?.notices) ? data.notices : [],
+    deleted: data?.deleted && typeof data.deleted === 'object' ? data.deleted : {},
+    deletedFiles: data?.deletedFiles && typeof data.deletedFiles === 'object' ? data.deletedFiles : {},
   };
 }
 
