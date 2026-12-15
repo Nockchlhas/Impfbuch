@@ -3,6 +3,8 @@
 // {"arztrechnungen":"import",
 //  "invoices":[{"provider":"Hausarzt","number":"555123/001534","date":"12.10.2026","amount":"30,00","note":""}],
 //  "notices":[{"type":"bh","date":"20.10.2026","number":"…","items":[{"invoice":"555123/001534","refund":"15,00"}]}]}
+// Fehlt eine Rechnung in der App, wird sie aus dem Bescheid-Eintrag angelegt, wenn invoiceDate + invoiceAmount
+// (und optional provider) angegeben sind – "create":false schaltet das für einen Eintrag ab.
 //
 // Optional je Rechnung: paid, paidDate, bh/pkv {status, submitted, reason}, refunds [{ins, amount, date, notice, est}].
 
@@ -105,6 +107,7 @@ export function parseImport(text, state, { today, makeId }) {
 
   // Bescheide mit Zuordnung (aus dem Chat)
   const all = [...state.invoices, ...invoices.map((i) => i.inv)];
+  const created = [];
   const notices = (Array.isArray(data.notices) ? data.notices : []).map((raw, key) => {
     const ins = raw.type === 'pkv' || raw.ins === 'pkv' ? 'pkv' : 'bh';
     const date = toISO(raw.date, today) || '';
@@ -115,7 +118,24 @@ export function parseImport(text, state, { today, makeId }) {
       const ref = { invoice: it.invoice ?? it.number, date: toISO(it.invoiceDate ?? it.date, today) || '', amount: toCents(it.invoiceAmount ?? it.amount) };
       const inv = findInvoice(all, ref);
       const refund = toCents(it.refund);
-      if (!inv || refund === null) { missing.push(it.invoice || it.number || it.invoiceDate || '?'); continue; }
+      if (refund === null) { missing.push(it.invoice || it.number || it.invoiceDate || '?'); continue; }
+      if (!inv) {
+        // Rechnung fehlt in der App: aus den Angaben des Bescheids anlegen (Datum + Betrag nötig)
+        if (!ref.date || !ref.amount || it.create === false) { missing.push(it.invoice || it.number || it.invoiceDate || '?'); continue; }
+        const made = emptyInvoice();
+        made.id = makeId();
+        made.provider = String(it.provider || '').trim();
+        made.number = String(it.invoice ?? it.number ?? '').trim();
+        made.date = ref.date;
+        made.amount = ref.amount;
+        made.note = String(it.note || 'Aus Bescheid angelegt').trim();
+        made.createdAt = today;
+        const entry = { key: invoices.length + created.length, inv: made, issues: [], ok: true, duplicate: false, fromNotice: true };
+        created.push(entry);
+        all.push(made);
+        allocations.push({ invoiceId: made.id, amount: refund, done: it.done !== false });
+        continue;
+      }
       allocations.push({ invoiceId: inv.id, amount: refund, done: it.done !== false });
     }
     return { key, notice, allocations, missing };
@@ -132,6 +152,7 @@ export function parseImport(text, state, { today, makeId }) {
     }
   }
 
+  invoices.push(...created);
   if (!invoices.length && !notices.length) return { error: 'Der Code enthält keine Rechnungen oder Bescheide.' };
   return { invoices, notices, newNotices, settings, issues: issuesFor };
 }

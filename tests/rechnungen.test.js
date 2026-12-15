@@ -267,3 +267,22 @@ test('Steuer: Rechnungen mit ausstehender Erstattung zählen noch nicht als selb
   assert.equal(y.pendingSum, 3000 + 9040 + 500);
   assert.match(buildReportHTML(s, 2026, { today }), /Noch nicht abgeschlossen/);
 });
+
+test('Bescheid legt fehlende Rechnungen selbst an (und findet sie beim zweiten Bescheid wieder)', () => {
+  const s = emptyState();
+  const code = JSON.stringify({
+    arztrechnungen: 'import',
+    notices: [
+      { type: 'bh', date: '2026-10-10', number: 'B-1', items: [{ invoiceDate: '2026-09-01', invoiceAmount: '80,00', provider: 'Hausarzt', refund: '40,00' }, { invoice: 'X1', refund: '5,00' }] },
+      { type: 'pkv', date: '2026-10-20', number: 'P-1', items: [{ invoiceDate: '2026-09-01', invoiceAmount: '80,00', refund: '40,00' }] },
+    ],
+  });
+  const r = parseImport(code, s, { today, makeId });
+  const made = r.invoices.filter((i) => i.fromNotice);
+  assert.equal(made.length, 1, 'nur eine Rechnung, obwohl zwei Bescheide darauf verweisen');
+  assert.equal(made[0].inv.provider, 'Hausarzt');
+  assert.equal(made[0].inv.amount, 8000);
+  assert.equal(r.notices[0].allocations.length, 1);
+  assert.deepEqual(r.notices[0].missing, ['X1'], 'ohne Datum und Betrag wird nichts angelegt');
+  assert.equal(r.notices[1].allocations[0].invoiceId, made[0].inv.id);
+});

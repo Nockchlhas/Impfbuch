@@ -1324,7 +1324,7 @@ function openImportPreview(res, onDone) {
       <span class="switch" style="margin-top:4px"><input type="checkbox" data-key="${i.key}" ${i.ok && !i.duplicate ? 'checked' : ''} ${i.ok ? '' : 'disabled'}><span></span></span>
       <div class="main"><div style="font-weight:600">${i.inv.date ? de(i.inv.date) : '??.??.????'} · ${h(i.inv.provider || 'Ohne Namen')} · ${euro(i.inv.amount)}</div>
         <div class="meta">${i.inv.number ? `Nr. ${h(i.inv.number)}` : ''}${i.inv.note ? ` · ${h(i.inv.note)}` : ''}</div>
-        <div class="pills">${i.duplicate ? pill('gray', 'schon vorhanden') : ''}${i.issues.map((x) => pill('red', x)).join('')}${i.inv.refunds.some((r) => r.est) ? pill('gray', 'Erstattung geschätzt') : ''}</div></div></label>`;
+        <div class="pills">${i.duplicate ? pill('gray', 'schon vorhanden') : ''}${i.fromNotice ? pill('blue', 'aus Bescheid angelegt') : ''}${i.issues.map((x) => pill('red', x)).join('')}${i.inv.refunds.some((r) => r.est) ? pill('gray', 'Erstattung geschätzt') : ''}</div></div></label>`;
   const noticeInfo = res.notices.map((n) => `<div class="prose"><p><b>${n.notice.ins === 'bh' ? 'Beihilfe-Bescheid' : 'PKV-Abrechnung'}</b> ${n.notice.date ? `vom ${de(n.notice.date)}` : ''}${n.notice.number ? ` (${h(n.notice.number)})` : ''}:
       ${plural(n.allocations.length, 'Erstattung', 'Erstattungen')} über ${euro(n.allocations.reduce((s, a) => s + a.amount, 0))}${n.missing.length ? ` · <span style="color:var(--red)">nicht gefunden: ${h(n.missing.join(', '))}</span>` : ''}</p></div>`).join('');
   openSheet({
@@ -1357,7 +1357,8 @@ function openImportPreview(res, onDone) {
       for (const n of res.notices) {
         const prev = noticeRefunds(state, n.notice.id).map(({ inv, refund }) => ({ invoiceId: inv.id, amount: refund.amount, done: inv[n.notice.ins].status === 'done' }));
         const merged = [...prev.filter((p) => !n.allocations.some((a) => a.invoiceId === p.invoiceId)), ...n.allocations];
-        applyNotice(state, n.notice, merged, uid);
+        const known = new Set(state.invoices.map((i) => i.id));
+        applyNotice(state, n.notice, merged.filter((a) => known.has(a.invoiceId)), uid);
       }
       if (res.settings) {
         const s = res.settings;
