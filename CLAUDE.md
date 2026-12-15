@@ -7,6 +7,7 @@
 ## Projekt
 - iPhone-Web-App (PWA) ohne Build-Schritt: `index.html`, `css/`, `js/`, `sw.js`, `manifest.webmanifest`, `icons/`.
 - Zweite App **Arztrechnungen** im Ordner `rechnungen/` (eigener `sw.js` mit eigener `VERSION`, eigene Tests `tests/rechnungen.test.js`). Siehe Abschnitt unten.
+- Impfbuch-Google-Drive-Abgleich: `js/sync.js` (enthält auch das Apps-Skript, das der Nutzer in seinem Google-Konto bereitstellt; Tests mit nachgebautem Google in `tests/gas-mock.js`). Ändert sich das Skript, `SCRIPT_VERSION` erhöhen und dem Nutzer sagen, dass er es neu bereitstellen muss.
 - Arztrechnungen speichern optional in Google Drive über das Apps-Skript `rechnungen/drive/skript.txt` (Abgleich: `rechnungen/js/sync.js`, `drive.js`). Ändert sich das Skript, muss der Nutzer es in script.google.com neu einfügen und eine **neue Version bereitstellen** – darauf hinweisen.
 - Medizinische Logik: `js/data.js` (Impfstoffe, Länder), `js/rules.js` (STIKO-Regeln, Reise-Check), `js/search.js` (Namenssuche).
 - Tests: `npm test` (Node 22) – vor jedem Push ausführen.
@@ -16,6 +17,7 @@
 
 ## Fehler
 - Bei Fehlermeldungen von GitHub (Mails über fehlgeschlagene Läufe): Skill `/fehler-beheben` verwenden.
+- GitHub-Zugriff nur über `gh api` (REST); die alten GitHub-MCP-Werkzeuge gibt es nicht mehr.
 
 ## Impfpass-Fotos auslesen
 Wenn der Nutzer Fotos seines Impfpasses schickt: alle Impfungen auslesen und einen Import-Code als **ein** JSON-Codeblock ausgeben, den er in der App unter *Impfpass → Impfpass scannen lassen* einfügt (Parser: `js/importer.js`).
