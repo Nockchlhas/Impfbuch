@@ -296,3 +296,11 @@ test('Echter Bescheid ersetzt die geschätzte Erstattung statt sie zu verdoppeln
   assert.deepEqual(inv.refunds.filter((r) => r.ins === 'pkv').map((r) => [r.amount, r.est]), [[4000, false]]);
   assert.equal(inv.refunds.filter((r) => r.ins === 'bh').length, 1, 'Schätzung eines anderen Bescheids bleibt, bis dieser echt vorliegt');
 });
+
+test('Bescheid-Eintrag kann eine Rechnung über ihre interne ID treffen', () => {
+  const s = emptyState();
+  s.invoices.push(inv({ id: 'A1', date: '2026-03-01', amount: 4000 }), inv({ id: 'A2', date: '2026-03-01', amount: 4000 }));
+  const code = JSON.stringify({ arztrechnungen: 'import', notices: [{ type: 'pkv', date: '2026-04-01', number: 'P', items: [{ invoiceId: 'A2', invoiceDate: '2026-03-01', invoiceAmount: '40,00', refund: '20,00' }] }] });
+  const r = parseImport(code, s, { today, makeId });
+  assert.equal(r.notices[0].allocations[0].invoiceId, 'A2');
+});

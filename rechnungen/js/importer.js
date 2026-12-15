@@ -5,6 +5,7 @@
 //  "notices":[{"type":"bh","date":"20.10.2026","number":"…","items":[{"invoice":"555123/001534","refund":"15,00"}]}]}
 // Fehlt eine Rechnung in der App, wird sie aus dem Bescheid-Eintrag angelegt, wenn invoiceDate + invoiceAmount
 // (und optional provider) angegeben sind – "create":false schaltet das für einen Eintrag ab.
+// "invoiceId" (interne ID aus der App) hat Vorrang vor Nummer/Datum/Betrag.
 //
 // Optional je Rechnung: paid, paidDate, bh/pkv {status, submitted, reason}, refunds [{ins, amount, date, notice, est}].
 
@@ -37,6 +38,7 @@ export function isDuplicate(a, b) {
 }
 
 export function findInvoice(list, ref) {
+  if (ref.id) { const hit = list.find((i) => i.id === ref.id); if (hit) return hit; }
   const num = norm(ref.invoice ?? ref.number);
   if (num) {
     const hits = list.filter((i) => norm(i.number) === num);
@@ -115,7 +117,7 @@ export function parseImport(text, state, { today, makeId }) {
     if (!notice.date) notice.date = date;
     const allocations = [], missing = [];
     for (const it of Array.isArray(raw.items) ? raw.items : []) {
-      const ref = { invoice: it.invoice ?? it.number, date: toISO(it.invoiceDate ?? it.date, today) || '', amount: toCents(it.invoiceAmount ?? it.amount) };
+      const ref = { id: it.invoiceId ? String(it.invoiceId) : '', invoice: it.invoice ?? it.number, date: toISO(it.invoiceDate ?? it.date, today) || '', amount: toCents(it.invoiceAmount ?? it.amount) };
       const inv = findInvoice(all, ref);
       const refund = toCents(it.refund);
       if (refund === null) { missing.push(it.invoice || it.number || it.invoiceDate || '?'); continue; }
