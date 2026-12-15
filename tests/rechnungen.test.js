@@ -294,7 +294,9 @@ test('Echter Bescheid ersetzt die geschätzte Erstattung statt sie zu verdoppeln
   s.invoices.push(inv);
   applyNotice(s, { id: 'nP', ins: 'pkv', date: '2026-02-01', number: 'P' }, [{ invoiceId: 'a', amount: 4000, done: true }], () => 'x1');
   assert.deepEqual(inv.refunds.filter((r) => r.ins === 'pkv').map((r) => [r.amount, r.est]), [[4000, false]]);
-  assert.equal(inv.refunds.filter((r) => r.ins === 'bh').length, 1, 'Schätzung eines anderen Bescheids bleibt, bis dieser echt vorliegt');
+  assert.equal(inv.refunds.filter((r) => r.ins === 'bh').length, 1, 'Schätzung des anderen Kostenträgers bleibt unberührt');
+  applyNotice(s, { id: 'nB', ins: 'bh', date: '2026-02-05', number: 'B' }, [{ invoiceId: 'a', amount: 5000, done: true }], () => 'x2');
+  assert.deepEqual(inv.refunds.filter((r) => r.ins === 'bh').map((r) => [r.noticeId, r.est]), [['nB', false]], 'echte Erstattung ersetzt auch die Schätzung eines anderen Bescheids');
 });
 
 test('Bescheid-Eintrag kann eine Rechnung über ihre interne ID treffen', () => {
@@ -303,4 +305,15 @@ test('Bescheid-Eintrag kann eine Rechnung über ihre interne ID treffen', () => 
   const code = JSON.stringify({ arztrechnungen: 'import', notices: [{ type: 'pkv', date: '2026-04-01', number: 'P', items: [{ invoiceId: 'A2', invoiceDate: '2026-03-01', invoiceAmount: '40,00', refund: '20,00' }] }] });
   const r = parseImport(code, s, { today, makeId });
   assert.equal(r.notices[0].allocations[0].invoiceId, 'A2');
+});
+
+test('Import-Code kann vorhandene Rechnungen korrigieren', () => {
+  const s = emptyState();
+  s.invoices.push(inv({ id: 'K1', date: '2022-02-04', amount: 83660 }), inv({ id: 'K2' }));
+  const r = parseImport(JSON.stringify({ arztrechnungen: 'import', corrections: [
+    { invoiceId: 'K1', date: '04.02.2021', amount: '836,30', note: 'Tippfehler' }, { invoiceId: 'K2', delete: true }, { invoiceId: 'gibtsnicht', delete: true }] }), s, { today, makeId });
+  assert.equal(r.corrections.length, 2);
+  assert.equal(r.corrections[0].date, '2021-02-04');
+  assert.equal(r.corrections[0].amount, 83630);
+  assert.equal(r.corrections[1].delete, true);
 });

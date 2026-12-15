@@ -6,6 +6,7 @@
 // Fehlt eine Rechnung in der App, wird sie aus dem Bescheid-Eintrag angelegt, wenn invoiceDate + invoiceAmount
 // (und optional provider) angegeben sind – "create":false schaltet das für einen Eintrag ab.
 // "invoiceId" (interne ID aus der App) hat Vorrang vor Nummer/Datum/Betrag.
+// Optional "corrections":[{"invoiceId":"…","date":"04.02.2021","amount":"836,30","delete":false,"note":"…"}] korrigiert vorhandene Rechnungen.
 //
 // Optional je Rechnung: paid, paidDate, bh/pkv {status, submitted, reason}, refunds [{ins, amount, date, notice, est}].
 
@@ -143,6 +144,14 @@ export function parseImport(text, state, { today, makeId }) {
     return { key, notice, allocations, missing };
   });
 
+  // Korrekturen an vorhandenen Rechnungen (z. B. Tippfehler aus der alten Liste): [{invoiceId, date?, amount?, delete?, note?}]
+  const corrections = (Array.isArray(data.corrections) ? data.corrections : []).map((raw) => {
+    const inv = state.invoices.find((i) => i.id === String(raw.invoiceId || ''));
+    if (!inv) return null;
+    const amount = raw.amount !== undefined ? toCents(raw.amount) : null;
+    return { invoiceId: inv.id, inv, date: raw.date ? toISO(raw.date, today) || '' : '', amount: amount > 0 ? amount : null, delete: !!raw.delete, note: String(raw.note || '').trim() };
+  }).filter(Boolean);
+
   let settings = null;
   if (data.settings && typeof data.settings === 'object') {
     settings = {};
@@ -155,6 +164,6 @@ export function parseImport(text, state, { today, makeId }) {
   }
 
   invoices.push(...created);
-  if (!invoices.length && !notices.length) return { error: 'Der Code enthält keine Rechnungen oder Bescheide.' };
-  return { invoices, notices, newNotices, settings, issues: issuesFor };
+  if (!invoices.length && !notices.length && !corrections.length) return { error: 'Der Code enthält keine Rechnungen oder Bescheide.' };
+  return { invoices, notices, newNotices, corrections, settings, issues: issuesFor };
 }

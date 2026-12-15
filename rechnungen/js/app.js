@@ -1335,6 +1335,7 @@ function openImportPreview(res, onDone) {
       <div class="short">${okCount} neu · ${items.filter((i) => i.duplicate).length} schon vorhanden · ${items.filter((i) => !i.ok).length} unvollständig</div></div>
       ${res.settings ? '<p class="section-foot" style="margin-top:12px">Enthält auch Einstellungen (z. B. Beitragsrückerstattung) – die werden übernommen.</p>' : ''}
       ${noticeInfo ? `<h2 class="section-title">Bescheide</h2><div class="card list">${noticeInfo}</div>` : ''}
+      ${res.corrections?.length ? `<h2 class="section-title">Korrekturen</h2><div class="card list">${res.corrections.map((c) => `<div class="prose"><p><b>${h(c.inv.provider || 'Rechnung')}</b> ${de(c.inv.date)} · ${euro(c.inv.amount)}<br>${c.delete ? 'wird gelöscht' : [c.date ? `Datum → ${de(c.date)}` : '', c.amount ? `Betrag → ${euro(c.amount)}` : ''].filter(Boolean).join(' · ')}${c.note ? `<br><span class="meta">${h(c.note)}</span>` : ''}</p></div>`).join('')}</div>` : ''}
       ${items.length ? `<h2 class="section-title">Rechnungen</h2>
         ${items.length > 3 ? '<div class="btn-row" style="margin:0 0 8px"><button class="btn small secondary" id="sel-all">Alle neuen auswählen</button><button class="btn small secondary" id="sel-none">Keine</button></div>' : ''}
         <div class="card list">${items.map(row).join('')}</div>` : ''}`,
@@ -1345,7 +1346,15 @@ function openImportPreview(res, onDone) {
     onRight(el, entry) {
       const keys = new Set([...el.querySelectorAll('input[data-key]:checked')].map((i) => Number(i.dataset.key)));
       const chosen = items.filter((i) => keys.has(i.key) && i.ok);
-      if (!chosen.length && !res.notices.length && !res.settings) return toast('Nichts ausgewählt');
+      if (!chosen.length && !res.notices.length && !res.settings && !res.corrections?.length) return toast('Nichts ausgewählt');
+      for (const c of res.corrections || []) {
+        const target = state.invoices.find((i) => i.id === c.invoiceId);
+        if (!target) continue;
+        if (c.delete) { state.invoices = state.invoices.filter((i) => i !== target); continue; }
+        if (c.date) target.date = c.date;
+        if (c.amount) target.amount = c.amount;
+        if (c.note) target.note = [target.note, c.note].filter(Boolean).join(' · ');
+      }
       for (const i of chosen) {
         state.invoices.push(i.inv);
         if (i.inv.provider && !state.settings.providers.includes(i.inv.provider)) state.settings.providers.push(i.inv.provider);
@@ -1355,10 +1364,11 @@ function openImportPreview(res, onDone) {
       for (const n of res.newNotices) if (used.has(n.id) && !state.notices.some((x) => x.id === n.id)) state.notices.push(n);
       // Bescheide mit Zuordnung (aus dem Chat)
       for (const n of res.notices) {
-        const prev = noticeRefunds(state, n.notice.id).map(({ inv, refund }) => ({ invoiceId: inv.id, amount: refund.amount, done: inv[n.notice.ins].status === 'done' }));
+        // Geschätzte Erstattungen dieses Bescheids werden nicht zu echten – sie bleiben Schätzung, bis ein Bescheid sie ersetzt.
+        const prev = noticeRefunds(state, n.notice.id).filter(({ refund }) => !refund.est).map(({ inv, refund }) => ({ invoiceId: inv.id, amount: refund.amount, done: inv[n.notice.ins].status === 'done' }));
         const merged = [...prev.filter((p) => !n.allocations.some((a) => a.invoiceId === p.invoiceId)), ...n.allocations];
         const known = new Set(state.invoices.map((i) => i.id));
-        applyNotice(state, n.notice, merged.filter((a) => known.has(a.invoiceId)), uid);
+        applyNotice(state, n.notice, merged.filter((a) => known.has(a.invoiceId)), uid, { keepEstimates: true });
       }
       if (res.settings) {
         const s = res.settings;

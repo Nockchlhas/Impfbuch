@@ -257,21 +257,21 @@ export function breSummary(state, year) {
 
 // Ordnet einem Bescheid Erstattungen zu. allocations: [{ invoiceId, amount, done }]
 // Vorhandene Erstattungen dieses Bescheids werden ersetzt.
-export function applyNotice(state, notice, allocations, makeId) {
+// Mit keepEstimates (Import) bleiben geschätzte Erstattungen dieses Bescheids stehen, bis eine echte an ihre Stelle tritt.
+export function applyNotice(state, notice, allocations, makeId, { keepEstimates = false } = {}) {
   const ins = notice.ins;
   const touched = new Set();
   for (const inv of state.invoices) {
     const before = inv.refunds.length;
-    inv.refunds = inv.refunds.filter((r) => r.noticeId !== notice.id);
+    inv.refunds = inv.refunds.filter((r) => r.noticeId !== notice.id || (keepEstimates && r.est));
     if (inv.refunds.length !== before) touched.add(inv.id);
   }
   for (const a of allocations) {
     const inv = state.invoices.find((i) => i.id === a.invoiceId);
     if (!inv) continue;
     touched.delete(inv.id);
-    // Eine echte Erstattung ersetzt die Schätzung (z. B. aus der Excel-Liste) desselben Kostenträgers,
-    // sofern diese keinem anderen Bescheid zugeordnet ist.
-    inv.refunds = inv.refunds.filter((r) => !(r.est && r.ins === ins && !r.noticeId));
+    // Eine echte Erstattung ersetzt die Schätzung (z. B. aus der Excel-Liste) desselben Kostenträgers.
+    inv.refunds = inv.refunds.filter((r) => !(r.est && r.ins === ins));
     inv.refunds.push({ id: makeId(), ins, amount: Math.round(a.amount) || 0, date: notice.date || '', noticeId: notice.id, est: false });
     const st = inv[ins];
     if (!st.submitted) st.submitted = notice.date || '';
