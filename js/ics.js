@@ -23,7 +23,17 @@ function stamp() {
   return new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 }
 
-export function buildICS(reminders, { leadDays = 30, today }) {
+// Ein Termin pro Impfung (feste UID) bzw. pro Reise. Zusammengefasste Erinnerungen werden dafür wieder aufgeteilt.
+function toEvents(reminders) {
+  const out = [];
+  for (const r of reminders) {
+    if (r.kind === 'trip' || !r.parts?.length) { out.push(r); continue; }
+    for (const p of r.parts) out.push({ ...r, uid: p.uid, title: p.title, diseases: [p.name] });
+  }
+  return out;
+}
+
+export function buildICS(reminders, { leadDays = 30, today, sequence = Math.floor(Date.now() / 60000) }) {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -32,7 +42,7 @@ export function buildICS(reminders, { leadDays = 30, today }) {
     'METHOD:PUBLISH',
     'X-WR-CALNAME:Impfbuch',
   ];
-  for (const r of reminders) {
+  for (const r of toEvents(reminders)) {
     // Überfällige Erinnerungen auf morgen legen, damit iOS noch eine Mitteilung zeigt.
     const date = r.date <= today ? addDays(today, 1) : r.date;
     const title = r.kind === 'trip' ? r.title : `${r.overdue ? 'Überfällig: ' : ''}Impfung fällig – ${r.title}`;
@@ -45,6 +55,7 @@ export function buildICS(reminders, { leadDays = 30, today }) {
     lines.push(
       'BEGIN:VEVENT',
       `UID:${r.uid}@impfbuch.app`,
+      `SEQUENCE:${sequence}`,
       `DTSTAMP:${stamp()}`,
       `DTSTART:${compact(date)}T090000`,
       `DTEND:${compact(date)}T091500`,

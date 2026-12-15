@@ -200,3 +200,60 @@ test('Import-Code: Namen erkennen, Duplikate und Fehler markieren', () => {
   assert.deepEqual(items[5].diseases, ['polio']);
   assert.ok(parseImport('quatsch').error);
 });
+
+// ---- Fehler aus den GitHub-Issues
+
+
+test('HPV: 2 Dosen im Abstand unter 5 Monaten reichen nicht (3. Dosis nötig)', () => {
+  const ok = run(state({ profile: { birthdate: '2012-01-01' }, vaccinations: [v('2023-01-10', 'gardasil9', ['hpv']), v('2023-07-10', 'gardasil9', ['hpv'])] }));
+  assert.equal(ok.hpv.status, 'ok');
+  const kurz = run(state({ profile: { birthdate: '2012-01-01' }, vaccinations: [v('2023-01-10', 'gardasil9', ['hpv']), v('2023-03-10', 'gardasil9', ['hpv'])] }));
+  assert.equal(kurz.hpv.status, 'incomplete');
+  assert.match(kurz.hpv.headline, /2 von 3/);
+});
+
+test('Hepatitis A: 2. Dosis vor 6 Monaten schließt die Impfung nicht ab', () => {
+  const kurz = run(state({ vaccinations: [v('2026-01-10', 'havrix', ['hepa']), v('2026-03-10', 'havrix', ['hepa'])] }));
+  assert.equal(kurz.hepa.status, 'incomplete');
+  const lang = run(state({ vaccinations: [v('2026-01-10', 'havrix', ['hepa']), v('2026-07-20', 'havrix', ['hepa'])] }));
+  assert.equal(lang.hepa.status, 'ok');
+});
+
+test('Kalender: feste Kennung pro Impfung, auch wenn am selben Tag etwas erledigt wird', () => {
+  const uids = (s) => {
+    const ics = buildICS(buildReminders(s, today), { leadDays: 30, today, sequence: 5 });
+    return [...ics.matchAll(/UID:(impf-[^@\r\n]+)@/g)].map((m) => m[1]);
+  };
+  const vorher = uids(state({ vaccinations: [v('2017-03-01', 'td', ['tetanus', 'diphtherie'])] }));
+  assert.ok(vorher.includes('impf-tetanus') && vorher.includes('impf-diphtherie'));
+  assert.ok(vorher.every((u) => !u.includes('tetanus-')), 'keine zusammengesetzten Kennungen');
+  const ics = buildICS(buildReminders(state({}), today), { leadDays: 30, today, sequence: 7 });
+  assert.match(ics, /SEQUENCE:7/);
+});
+
+test('Impfstoff-Import: kaputte Einträge stürzen nicht ab, unsichere Treffer werden nicht geraten', () => {
+  const r = parseImport('{"impfbuch":"import","vaccinations":[null,5,"x",{"date":"05.12.2016","name":"Hep A"}]}', [], today);
+  assert.equal(r.items.length, 4);
+  assert.ok(r.items.slice(0, 3).every((i) => !i.ok && i.issues.includes('Eintrag unlesbar')));
+  const hep = r.items[3];
+  assert.equal(hep.ok, false);
+  assert.equal(hep.productId, null);
+  const eindeutig = parseImport('{"impfbuch":"import","vaccinations":[{"date":"05.12.2016","name":"Boostrix Polio"}]}', [], today);
+  assert.equal(eindeutig.items[0].ok, true);
+});
+
+test('Defekte Daten: App startet nicht still leer und überschreibt nichts', async () => {
+  const mem = new Map();
+  globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, x) => mem.set(k, String(x)), removeItem: (k) => mem.delete(k) };
+  const store = await import('../js/store.js');
+  mem.set('impfbuch.v1', '{"vaccinations":[{"id":"a"');
+  const r = store.loadChecked();
+  assert.equal(r.problem, 'corrupt');
+  assert.equal(store.save(r.state), false, 'Speichern ist gesperrt');
+  assert.equal(mem.get('impfbuch.v1'), '{"vaccinations":[{"id":"a"', 'Original unverändert');
+  assert.ok([...mem.keys()].some((k) => k.startsWith('impfbuch.v1.corrupt-')), 'Kopie angelegt');
+  store.unblockSaving();
+  assert.equal(store.save(r.state), true);
+  assert.equal(store.loadChecked().problem, null);
+  delete globalThis.localStorage;
+});

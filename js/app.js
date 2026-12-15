@@ -4,10 +4,12 @@ import { addDays, de, deLong, diffDays, relative, todayISO, ageAt, parseDateInpu
 import { buildICS } from './ics.js';
 import { suggestVaccines, detectProduct } from './search.js';
 import { parseImport } from './importer.js';
-import { load, save, uid, migrate, emptyState, emptyDrive, requestPersistence } from './store.js';
+import { loadChecked, unblockSaving, save, uid, migrate, emptyState, emptyDrive, requestPersistence } from './store.js';
 import { snapshot, stamp, touchAll, hasData, payloadOf, applyPayload, mergePayloads, runSync, httpTransport, errorText, validUrl, makeKey, appsScript } from './sync.js';
 
-let state = load();
+const loaded = loadChecked();
+let state = loaded.state;
+let loadProblem = loaded.problem;
 let today = todayISO();
 const view = document.getElementById('view');
 
@@ -39,6 +41,7 @@ function persist() {
     editSeq++;
     if (driveOn()) state.settings.drive.dirty = true;
   }
+  if (loadProblem) return;
   if (!save(state)) toast('Speichern fehlgeschlagen – Speicher voll?');
   updateBadge();
   if (changed && driveOn()) scheduleSync();
@@ -46,7 +49,7 @@ function persist() {
 
 // ------------------------------------------------------------ Google Drive
 
-const driveOn = () => !!(state.settings.drive.url && state.settings.drive.key);
+const driveOn = () => !loadProblem && !!(state.settings.drive.url && state.settings.drive.key);
 let syncing = null, syncAgain = false, syncTimer = null, lastSyncTry = 0;
 
 function scheduleSync(ms = 1500) {
@@ -120,7 +123,7 @@ function dateBadge(iso, tone = '') {
 
 function remindersHash() {
   const r = buildReminders(state, today);
-  return r.map((x) => `${x.uid}:${x.date}`).join('|') + `#${state.settings.leadDays}`;
+  return r.flatMap((x) => (x.parts || [x]).map((p) => `${p.uid}:${x.date}`)).join('|') + `#${state.settings.leadDays}`;
 }
 
 function icsOutdated() {
@@ -136,7 +139,26 @@ function currentTab() {
   return TABS[t] ? t : 'status';
 }
 
+function renderProblem() {
+  const corrupt = loadProblem === 'corrupt';
+  view.innerHTML = `<div class="detail-hero" style="margin-top:24px"><h3>Daten konnten nicht geladen werden</h3>
+    <div class="short">${corrupt ? 'Die gespeicherten Daten sind beschädigt. Es wurde eine Kopie angelegt und nichts überschrieben.' : 'Der Speicher des Geräts konnte nicht gelesen werden. Es wurde nichts verändert.'}</div></div>
+    <p class="section-foot">Bitte zuerst „Neu laden“ versuchen. Solange dieser Hinweis erscheint, speichert die App nichts und gleicht auch nicht mit Google Drive ab, damit keine Daten verloren gehen.</p>
+    <div class="card list" style="margin-top:12px">
+      <button class="row" id="prob-reload" style="width:100%;text-align:left"><div class="main"><div style="font-weight:600">Neu laden</div></div></button>
+      ${corrupt ? '<button class="row" id="prob-reset" style="width:100%;text-align:left"><div class="main"><div style="font-weight:600;color:var(--red,#d00)">Leer neu beginnen</div><div class="meta">Nur wenn du ein Backup hast – die beschädigten Daten bleiben als Kopie im Speicher erhalten.</div></div></button>' : ''}
+    </div>`;
+  view.querySelector('#prob-reload').addEventListener('click', () => location.reload());
+  view.querySelector('#prob-reset')?.addEventListener('click', () => {
+    if (!confirm('Wirklich leer neu beginnen? Die App startet ohne Daten.')) return;
+    unblockSaving();
+    loadProblem = null;
+    render();
+  });
+}
+
 function render() {
+  if (loadProblem) return renderProblem();
   today = todayISO();
   const tab = currentTab();
   document.querySelectorAll('.tabbar a').forEach((a) => {
@@ -1043,7 +1065,12 @@ function openImport() {
       });
     },
     onRight(el, entry) {
-      const res = parseImport(el.querySelector('#imp-text').value, state.vaccinations, today);
+      let res;
+      try {
+        res = parseImport(el.querySelector('#imp-text').value, state.vaccinations, today);
+      } catch {
+        return toast('Der Code konnte nicht verarbeitet werden. Bitte prüfen, ob er vollständig kopiert wurde.');
+      }
       if (res.error) return toast(res.error);
       openImportPreview(res.items, () => closeSheet(entry));
     },
@@ -1243,7 +1270,7 @@ updateBadge();
 checkNotify();
 if (driveOn()) syncDrive();
 window.addEventListener('online', () => { if (driveOn()) syncDrive(); });
-if (!state.profile.birthdate && !state.vaccinations.length && !localStorage.getItem('impfbuch.welcomed')) {
+if (!loadProblem && !state.profile.birthdate && !state.vaccinations.length && !localStorage.getItem('impfbuch.welcomed')) {
   try { localStorage.setItem('impfbuch.welcomed', '1'); } catch { /* ignore */ }
   setTimeout(() => openProfile(true), 250);
 }

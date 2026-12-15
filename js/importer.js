@@ -19,17 +19,23 @@ export function parseImport(text, existing = [], today) {
   const list = Array.isArray(data) ? data : data?.vaccinations;
   if (!Array.isArray(list) || !list.length) return { items: [], error: 'Im Code sind keine Impfungen enthalten.' };
 
-  const items = list.map((raw, i) => {
+  const items = list.map((entry, i) => {
     const issues = [];
+    // Kaputte Einträge (null, Zahl, Text …) dürfen den Import nicht abstürzen lassen
+    const valid = entry && typeof entry === 'object' && !Array.isArray(entry);
+    const raw = valid ? entry : {};
+    if (!valid) issues.push('Eintrag unlesbar');
     const date = parseDateInput(raw.date, today);
     if (!date) issues.push('Datum fehlt oder ist unlesbar');
     else if (today && date > today) issues.push('Datum liegt in der Zukunft');
 
     let productId = PRODUCT_BY_ID[raw.productId] ? raw.productId : null;
     const name = String(raw.name || raw.productName || '').trim();
-    if (!productId && name) productId = detectProduct(name)?.productId || suggestVaccines(name, 1)[0]?.productId || null;
+    // Nur eindeutige Treffer übernehmen – ein unsicherer „bester Tipp“ würde sonst still den falschen Impfstoff eintragen
+    if (!productId && name) productId = detectProduct(name)?.productId || null;
+    const unsure = !productId && !!name && suggestVaccines(name, 1).length > 0;
     if (!productId && Array.isArray(raw.diseases) && raw.diseases.length) productId = 'other';
-    if (!productId) issues.push('Impfstoff nicht erkannt');
+    if (!productId) issues.push(unsure ? 'Impfstoff nicht eindeutig – bitte von Hand eintragen' : 'Impfstoff nicht erkannt');
 
     let diseases = Array.isArray(raw.diseases) ? raw.diseases.filter((d) => DISEASE_BY_ID[d]) : [];
     if (!diseases.length && productId) diseases = [...(PRODUCT_BY_ID[productId]?.diseases || [])];

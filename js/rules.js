@@ -149,14 +149,17 @@ function ruleHPV(doses, ctx) {
   const n = doses.length;
   const detail = 'STIKO: Impfung für alle Kinder mit 9–14 Jahren (2 Dosen im Abstand von 5–13 Monaten), Nachholimpfung bis zum 18. Geburtstag (ab 15 Jahren 3 Dosen). Danach individuelle Entscheidung.';
   const firstAge = n ? ageAtDose(doses[0], ctx) : ctx.age;
-  const need = firstAge !== null && firstAge <= 14 ? 2 : 3;
+  // 2-Dosen-Schema nur, wenn die 2. Dosis mindestens 5 Monate nach der 1. lag – sonst zählt sie nicht als Abschluss, es braucht 3 Dosen
+  const shortGap = n >= 2 && doses[1].date < addMonths(doses[0].date, 5);
+  const need = firstAge !== null && firstAge <= 14 && !shortGap ? 2 : 3;
   const minor = ctx.age !== null && ctx.age >= 9 && ctx.age < 18;
   if (n >= need) return { relevance: minor ? 'standard' : 'none', status: 'ok', headline: `Vollständig (${n} Dosen)`, detail };
   if (!minor) return n ? { relevance: 'none', status: 'incomplete', headline: `${n} von ${need} Dosen`, detail }
     : { relevance: 'none', status: ctx.age !== null && ctx.age < 9 ? 'none' : 'optional', headline: 'Standard nur bis 17 Jahre', detail };
   if (!n) return { relevance: 'standard', status: 'missing', headline: 'Keine Impfung eingetragen', detail, nextDue: ctx.today, nextLabel: 'HPV-Impfung' };
-  const nextDue = need === 2 ? addMonths(doses[0].date, 5) : n === 1 ? addMonths(doses[0].date, 1) : addMonths(doses[0].date, 6);
-  return { relevance: 'standard', status: 'incomplete', headline: `${n} von ${need} Dosen`, detail, nextDue, nextLabel: `${n + 1}. HPV-Dosis` };
+  let nextDue = need === 2 ? addMonths(doses[0].date, 5) : n === 1 ? addMonths(doses[0].date, 1) : addMonths(doses[0].date, 6);
+  if (shortGap) nextDue = nextDue > addMonths(doses[1].date, 3) ? nextDue : addMonths(doses[1].date, 3);
+  return { relevance: 'standard', status: 'incomplete', headline: `${n} von ${need} Dosen${shortGap ? ' – Abstand zwischen 1. und 2. Dosis war kürzer als 5 Monate' : ''}`, detail, nextDue, nextLabel: `${n + 1}. HPV-Dosis` };
 }
 
 export function hepBNeeded(doses) {
@@ -292,7 +295,10 @@ function ruleFSME(doses, ctx) {
 export function hepAState(doses) {
   const twin = doses.filter((d) => d.productId === 'twinrix').length;
   const mono = doses.length - twin;
-  const complete = mono >= 2 || twin >= 3 || (mono >= 1 && twin >= 2);
+  // Die 2. Impfung zählt erst nach dem Mindestabstand von 6 Monaten zur 1. als Abschluss
+  const monoDates = doses.filter((d) => d.productId !== 'twinrix').map((d) => d.date).sort();
+  const spaced = monoDates.length >= 2 && monoDates[monoDates.length - 1] >= addMonths(monoDates[0], 6);
+  const complete = spaced || twin >= 3 || (mono >= 1 && twin >= 2);
   return { complete, mono, twin };
 }
 
@@ -574,13 +580,15 @@ export function buildReminders(state, today) {
     title: `${g.label}`,
     ids: [...g.ids],
     diseases: g.ids.map((id) => DISEASE_BY_ID[id].name),
+    // Für den Kalender: pro Impfung ein eigener Termin mit fester Kennung (ändert sich nicht, wenn am selben Tag eine andere Impfung erledigt wird)
+    parts: g.ids.map((id) => ({ uid: `impf-${id}`, id, name: DISEASE_BY_ID[id].name, title: g.ids.length > 1 ? `${g.label} (${DISEASE_BY_ID[id].name})` : g.label })),
     kind: 'vaccine',
   }));
   const merged = [];
   for (const item of list.sort((a, b) => a.date.localeCompare(b.date))) {
     const same = merged.find((m) => m.date === item.date && m.kind === 'vaccine');
-    if (same) { same.diseases.push(...item.diseases); same.ids.push(...item.ids); same.uid += `-${item.uid.slice(5)}`; if (!same.title.includes(item.title)) same.title += ` + ${item.title}`; }
-    else merged.push({ ...item, ids: [...item.ids], diseases: [...item.diseases] });
+    if (same) { same.diseases.push(...item.diseases); same.ids.push(...item.ids); same.parts.push(...item.parts); same.uid += `-${item.uid.slice(5)}`; if (!same.title.includes(item.title)) same.title += ` + ${item.title}`; }
+    else merged.push({ ...item, ids: [...item.ids], diseases: [...item.diseases], parts: [...item.parts] });
   }
   for (const trip of state.trips || []) {
     if (!trip.start || trip.start < today) continue;

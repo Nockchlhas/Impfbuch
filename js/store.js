@@ -20,14 +20,38 @@ export function emptyDrive() {
   return { url: '', key: '', rev: null, dirty: false, lastSync: '', lastError: '' };
 }
 
-export function load() {
+// Solange ein Ladeproblem besteht, wird nichts gespeichert – sonst würde ein Neustart mit leeren Daten die echten Daten überschreiben.
+let blocked = false;
+
+// Lädt die Daten und meldet, ob etwas schiefging: problem = null | 'read' (Speicher nicht lesbar) | 'corrupt' (Inhalt beschädigt).
+export function loadChecked() {
+  let raw;
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return emptyState();
-    return migrate(JSON.parse(raw));
+    raw = localStorage.getItem(KEY);
   } catch {
-    return emptyState();
+    blocked = true;
+    return { state: emptyState(), problem: 'read' };
   }
+  if (!raw) return { state: emptyState(), problem: null };
+  try {
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('format');
+    return { state: migrate(data), problem: null };
+  } catch {
+    // Original unangetastet lassen und zur Sicherheit eine Kopie ablegen
+    try { localStorage.setItem(`${KEY}.corrupt-${Date.now()}`, raw); } catch { /* ignore */ }
+    blocked = true;
+    return { state: emptyState(), problem: 'corrupt' };
+  }
+}
+
+export function load() {
+  return loadChecked().state;
+}
+
+// Nach ausdrücklicher Entscheidung des Nutzers („Leer neu beginnen“)
+export function unblockSaving() {
+  blocked = false;
 }
 
 export function migrate(data) {
@@ -46,6 +70,7 @@ export function migrate(data) {
 }
 
 export function save(state) {
+  if (blocked) return false;
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
     return true;
