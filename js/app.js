@@ -123,7 +123,7 @@ function dateBadge(iso, tone = '') {
 
 function remindersHash() {
   const r = buildReminders(state, today);
-  return r.flatMap((x) => (x.parts || [x]).map((p) => `${p.uid}:${x.date}`)).join('|') + `#${state.settings.leadDays}`;
+  return r.map((x) => `${x.uid}:${x.date}:${x.ids.join('+')}`).join('|') + `#${state.settings.leadDays}`;
 }
 
 function icsOutdated() {

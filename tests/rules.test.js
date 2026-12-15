@@ -219,14 +219,19 @@ test('Hepatitis A: 2. Dosis vor 6 Monaten schließt die Impfung nicht ab', () =>
   assert.equal(lang.hepa.status, 'ok');
 });
 
-test('Kalender: feste Kennung pro Impfung, auch wenn am selben Tag etwas erledigt wird', () => {
-  const uids = (s) => {
+test('Kalender: ein Eintrag pro Fälligkeitstag mit fester Kennung', () => {
+  const vac = [v('2017-03-01', 'td', ['tetanus', 'diphtherie'])];
+  const events = (s) => {
     const ics = buildICS(buildReminders(s, today), { leadDays: 30, today, sequence: 5 });
     return [...ics.matchAll(/UID:(impf-[^@\r\n]+)@/g)].map((m) => m[1]);
   };
-  const vorher = uids(state({ vaccinations: [v('2017-03-01', 'td', ['tetanus', 'diphtherie'])] }));
-  assert.ok(vorher.includes('impf-tetanus') && vorher.includes('impf-diphtherie'));
-  assert.ok(vorher.every((u) => !u.includes('tetanus-')), 'keine zusammengesetzten Kennungen');
+  const vorher = events(state({ vaccinations: vac }));
+  assert.equal(new Set(vorher).size, vorher.length, 'keine Kennung doppelt');
+  assert.ok(vorher.includes('impf-2027-03-01'), 'Td, Diphtherie und Pertussis in einem Termin');
+  assert.ok(vorher.every((u) => /^impf-\d{4}-\d{2}-\d{2}$/.test(u)), 'Kennung hängt nur am Datum');
+  // Am selben Tag wird eine andere Impfung erledigt: derselbe Termin bleibt derselbe
+  const nachher = events(state({ vaccinations: [...vac, v('2026-11-01', 'flu', ['influenza'])] }));
+  assert.ok(nachher.includes('impf-2027-03-01'));
   const ics = buildICS(buildReminders(state({}), today), { leadDays: 30, today, sequence: 7 });
   assert.match(ics, /SEQUENCE:7/);
 });

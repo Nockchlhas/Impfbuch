@@ -98,7 +98,8 @@ test('#6 Kalender: Termin-Kennung bleibt gleich, wenn sich der Inhalt am selben 
   assert.equal(new Set(uids).size, uids.length);
   // ICS: eine Fassung (SEQUENCE) pro Termin, gleiche UID wie zuvor
   const ics = buildICS(after, { leadDays: 30, today });
-  assert.match(ics, /UID:impf-tetanus@impfbuch\.app/);
+  assert.ok(tdAfter.uid.includes('2026-12-01'));
+  assert.match(ics, new RegExp(`UID:${tdBefore.uid}@impfbuch\\.app`));
   const uidsInIcs = ics.match(/^UID:.*$/gm);
   assert.equal(new Set(uidsInIcs).size, uidsInIcs.length, 'keine doppelte UID im Kalender');
   assert.match(ics, /SEQUENCE:\d+/);

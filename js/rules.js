@@ -574,21 +574,19 @@ export function buildReminders(state, today) {
   }
   // Td + Tdap am selben Tag zusammenfassen
   const list = [...groups.values()].map((g) => ({
-    uid: `impf-${g.ids.join('-')}`,
+    uid: `impf-${g.date}`, // nur das Datum: bleibt gleich, wenn sich der Inhalt des Termins ändert
     date: g.date,
     overdue: g.overdue,
     title: `${g.label}`,
     ids: [...g.ids],
     diseases: g.ids.map((id) => DISEASE_BY_ID[id].name),
-    // Für den Kalender: pro Impfung ein eigener Termin mit fester Kennung (ändert sich nicht, wenn am selben Tag eine andere Impfung erledigt wird)
-    parts: g.ids.map((id) => ({ uid: `impf-${id}`, id, name: DISEASE_BY_ID[id].name, title: g.ids.length > 1 ? `${g.label} (${DISEASE_BY_ID[id].name})` : g.label })),
     kind: 'vaccine',
   }));
   const merged = [];
   for (const item of list.sort((a, b) => a.date.localeCompare(b.date))) {
     const same = merged.find((m) => m.date === item.date && m.kind === 'vaccine');
-    if (same) { same.diseases.push(...item.diseases); same.ids.push(...item.ids); same.parts.push(...item.parts); same.uid += `-${item.uid.slice(5)}`; if (!same.title.includes(item.title)) same.title += ` + ${item.title}`; }
-    else merged.push({ ...item, ids: [...item.ids], diseases: [...item.diseases], parts: [...item.parts] });
+    if (same) { same.diseases.push(...item.diseases); same.ids.push(...item.ids); if (!same.title.includes(item.title)) same.title += ` + ${item.title}`; }
+    else merged.push({ ...item, ids: [...item.ids], diseases: [...item.diseases] });
   }
   for (const trip of state.trips || []) {
     if (!trip.start || trip.start < today) continue;

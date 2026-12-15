@@ -1,5 +1,5 @@
 // Service Worker: Offline-Betrieb + Auslieferung der erzeugten Kalenderdatei.
-const VERSION = 'impfbuch-v6';
+const VERSION = 'impfbuch-v7';
 const SHELL = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
   'js/app.js', 'js/data.js', 'js/rules.js', 'js/dates.js', 'js/ics.js', 'js/store.js', 'js/search.js', 'js/importer.js', 'js/sync.js',
