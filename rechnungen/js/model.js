@@ -14,6 +14,7 @@ export const STATUS_LABEL = { open: 'Offen', submitted: 'Eingereicht', done: 'Er
 export const SKIP_REASONS = {
   bre: 'Beitragsrückerstattung',
   nopresc: 'Keine ärztliche Verordnung',
+  expired: 'Erstattung nicht mehr möglich',
   other: 'Sonstiges',
 };
 
@@ -161,6 +162,22 @@ export function skipReason(inv) {
   for (const k of INS) if (inv[k].status === 'skip' && inv[k].reason === 'nopresc') return 'nopresc';
   if (inv.pkv.status === 'skip' && inv.pkv.reason === 'bre') return 'bre';
   return '';
+}
+
+// „Weglegen“: Für diesen Kostenträger ist keine (weitere) Erstattung mehr zu erwarten.
+// Geschätzte Beträge fallen weg. Gibt es echte Erstattungen, gilt die Rechnung als erledigt;
+// sonst wird sie als „nicht mehr erstattbar“ abgelegt. Der Rest bleibt „selbst getragen“.
+export function closeInsurer(inv, ins) {
+  const st = inv[ins];
+  inv.refunds = inv.refunds.filter((r) => !(r.ins === ins && r.est));
+  if (inv.refunds.some((r) => r.ins === ins)) {
+    st.status = 'done';
+    st.reason = '';
+  } else {
+    st.status = 'skip';
+    st.reason = 'expired';
+  }
+  return st.status;
 }
 
 export function bhDeadline(inv, settings) {

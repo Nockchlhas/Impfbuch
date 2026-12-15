@@ -96,6 +96,8 @@ a { color: var(--accent); }
 .row .end { color: var(--muted); font-size: 15px; text-align: right; flex: none; }
 .chev { width: 8px; height: 14px; flex: none; opacity: 0.35; }
 .list > .list-row-indent { border-top: 0; }
+.list > .row-actions { border-top: 0; padding: 0 16px 12px 78px; margin-top: -4px; font-size: 14px; }
+.list > .row-actions .linkish { text-align: left; }
 
 .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--gray); }
 .tone-red { --tone: var(--red); }

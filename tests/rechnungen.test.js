@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   emptyState, normalizeInvoice, parseEuro, euro, expected, remaining, openItems, yearSummary, breSummary,
-  applyNotice, removeNotice, taxYear, invoiceStatus, migrate, noticeCandidates,
+  applyNotice, removeNotice, taxYear, invoiceStatus, migrate, noticeCandidates, closeInsurer,
 } from '../rechnungen/js/model.js';
 import { amountsIn, extractInvoice, extractNotice, matchNotice, detectKind, datesIn, findDate } from '../rechnungen/js/parse.js';
 import { parseImport } from '../rechnungen/js/importer.js';
@@ -355,4 +355,24 @@ test('Nachbescheid: erledigte Rechnungen lassen sich auf Wunsch zuordnen', () =>
   s.invoices.push(done, open);
   assert.deepEqual(noticeCandidates(s, 'bh', 'n1').map((i) => i.id), ['o1']);
   assert.deepEqual(noticeCandidates(s, 'bh', 'n1', { includeDone: true }).map((i) => i.id).sort(), ['d1', 'o1']);
+});
+
+test('Weglegen: keine Erstattung mehr möglich – Rechnung gilt als erledigt, Rest ist selbst getragen', () => {
+  const o = { iso: '2026-12-15' };
+  // ohne Erstattung (Beihilfe-Frist abgelaufen): wird als „nicht mehr erstattbar“ abgelegt
+  const a = inv({ id: 'a', amount: 10000, date: '2025-01-10', bh: { status: 'open' }, pkv: { status: 'done' } });
+  a.refunds.push({ id: 'r1', ins: 'pkv', amount: 5000, date: '2025-02-01' });
+  assert.equal(openItems(stateWith([a]), o.iso).toSubmit.length, 1);
+  assert.equal(closeInsurer(a, 'bh'), 'skip');
+  assert.equal(a.bh.reason, 'expired');
+  const s = stateWith([a]);
+  assert.equal(openItems(s, o.iso).toSubmit.length, 0);
+  const y = yearSummary(s, '2026').pending.length + yearSummary(s, '2025').pending.length;
+  assert.equal(y, 0, 'nicht mehr „noch nicht abgeschlossen“');
+  assert.equal(yearSummary(s, '2025').remaining, 5000);
+  // mit echter Teilerstattung und einer Schätzung des anderen Trägers
+  const b = inv({ id: 'b', amount: 10000, bh: { status: 'submitted' }, pkv: { status: 'submitted' } });
+  b.refunds.push({ id: 'r2', ins: 'bh', amount: 3000, date: '2026-04-01' }, { id: 'r3', ins: 'bh', amount: 2000, date: '2026-04-01', est: true });
+  assert.equal(closeInsurer(b, 'bh'), 'done');
+  assert.deepEqual(b.refunds.map((r) => r.id), ['r2'], 'Schätzung entfällt, echte Erstattung bleibt');
 });

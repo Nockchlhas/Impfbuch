@@ -1,5 +1,5 @@
 import {
-  INS, INS_LABEL, STATUS_LABEL, SKIP_REASONS, emptyState, emptyInvoice, normalizeInvoice, euro, parseEuro, euroInput,
+  INS, INS_LABEL, STATUS_LABEL, SKIP_REASONS, closeInsurer, emptyState, emptyInvoice, normalizeInvoice, euro, parseEuro, euroInput,
   refundSum, remaining, expected, rateOf, openItems, yearSummary, yearsOf, breSummary, applyNotice, removeNotice,
   noticeRefunds, noticeCandidates, invoiceStatus, matchesQuery, knownProviders, hasEstimate, taxYear, bhDeadline,
 } from './model.js';
@@ -145,6 +145,20 @@ function insPill(inv, ins) {
   return pill(hasEstimate(inv) && inv.refunds.some((x) => x.ins === ins && x.est) ? 'gray' : 'green', `${l} ${euro(r)}${inv.refunds.some((x) => x.ins === ins && x.est) ? ' ~' : ''}`);
 }
 
+// Rückfrage vor dem Weglegen: sagt klar, was mit dem Restbetrag passiert
+function closeText(inv, ins) {
+  const real = refundSum(inv, ins);
+  const lost = Math.max(0, expected(inv, state.settings)[ins] - real);
+  return `${INS_LABEL[ins]}: Wirklich bestätigen, dass dafür keine (weitere) Erstattung mehr möglich ist?\n\n`
+    + (real ? `Bereits erstattet: ${euro(real)}. Die Rechnung gilt dann als erledigt.` : 'Die Rechnung wird ohne Erstattung abgelegt.')
+    + `\nDer nicht erstattete Betrag (ca. ${euro(lost)}) zählt als selbst getragen und erscheint in der Steuerliste.`
+    + (hasEstimate(inv) && inv.refunds.some((r) => r.ins === ins && r.est) ? '\nGeschätzte Beträge werden entfernt.' : '');
+}
+
+function closeRow(inv, ins) {
+  return `<div class="row-actions"><button class="linkish" data-action="close-ins" data-id="${inv.id}" data-ins="${ins}">${INS_LABEL[ins]}: Erstattung nicht mehr möglich – weglegen</button></div>`;
+}
+
 function invoiceRow(inv, { pills = null, end = null } = {}) {
   const rest = remaining(inv);
   const st = invoiceStatus(inv);
@@ -253,6 +267,16 @@ function onAction(e) {
     case 'invoice': return openInvoiceForm(id);
     case 'add-notice': return openNoticeForm(null, { pick: true, ins: id || 'bh' });
     case 'notice': return openNoticeForm(id);
+    case 'close-ins': {
+      const inv = state.invoices.find((i) => i.id === id);
+      const ins = el.dataset.ins;
+      if (!inv || !INS.includes(ins) || !confirm(closeText(inv, ins))) return;
+      closeInsurer(inv, ins);
+      persist();
+      render();
+      toast('Weggelegt');
+      return;
+    }
     case 'goto': location.hash = id; return;
     case 'print': return printReport(id);
     case 'csv': return exportCSV(id);
@@ -309,11 +333,11 @@ function renderStart() {
       const tone = p.daysLeft < 0 ? 'red' : p.daysLeft < 60 ? 'red' : p.daysLeft < 120 ? 'orange' : 'gray';
       return pill(tone, p.daysLeft < 0 ? `Beihilfe-Frist abgelaufen (${de(p.deadline)})` : `Beihilfe bis ${de(p.deadline)}`);
     }).join('') + (parts.length < 2 ? INS.filter((k) => !parts.some((p) => p.ins === k)).map((k) => insPill(inv, k)).join('') : ''),
-  }));
+  }) + parts.map((p) => closeRow(inv, p.ins)).join(''));
 
   const waitRows = o.waiting.map((w) => invoiceRow(w.inv, {
     pills: pill(w.late ? 'orange' : 'blue', `${INS_LABEL[w.ins]} seit ${plural(w.days, 'Tag', 'Tagen')}`) + INS.filter((k) => k !== w.ins).map((k) => insPill(w.inv, k)).join(''),
-  }));
+  }) + closeRow(w.inv, w.ins));
 
   const payRows = o.toPay.map((p) => invoiceRow(p.inv, {
     pills: p.planned ? pill(p.planned <= today ? 'orange' : 'blue', `Überweisung ${p.planned <= today ? 'am' : 'geplant'} ${de(p.planned)}`) : pill('red', 'Noch nicht bezahlt'),
@@ -800,6 +824,7 @@ function openInvoiceForm(id, { pick = false, preset = null } = {}) {
               <label class="switch"><input type="checkbox" id="${ins}-rdone" ${addRefund[ins].done !== false ? 'checked' : ''}><span></span></label></div>
             <div class="btn-row"><button class="btn small secondary" data-refund-cancel="${ins}">Abbrechen</button><button class="btn small" data-refund-ok="${ins}">${addRefund[ins].id ? 'Übernehmen' : 'Hinzufügen'}</button></div>
           </div>` : `<button class="row add-row" data-refund-add="${ins}"><span class="plus">${ICON.plus}</span><div class="main">Erstattung eintragen</div></button>`) : ''}
+        ${st.status === 'open' || st.status === 'submitted' ? `<button class="row add-row" data-close-ins="${ins}"><span class="plus">✓</span><div class="main">Erstattung nicht mehr möglich – weglegen</div></button>` : ''}
         ${st.status !== 'skip' && draft.amount ? `<div class="kv small"><span>Erwartet (${ins === 'bh' ? rateOf(state.settings) : 100 - rateOf(state.settings)} %)</span><span>${euro(exp)}${got && got < exp ? ` · fehlt ${euro(exp - got)}` : ''}</span></div>` : ''}
       </div>`;
   };
@@ -901,6 +926,14 @@ function openInvoiceForm(id, { pick = false, preset = null } = {}) {
       if (st === 'skip' && !draft[ins].reason) draft[ins].reason = ins === 'pkv' ? 'bre' : 'nopresc';
       if (st === 'skip' && draft.refunds.some((r) => r.ins === ins)) toast('Hinweis: Es sind schon Erstattungen eingetragen.');
       rerender(el);
+    }));
+    el.querySelectorAll('[data-close-ins]').forEach((b) => b.addEventListener('click', () => {
+      sync(el);
+      const ins = b.dataset.closeIns;
+      if (!confirm(closeText(draft, ins))) return;
+      closeInsurer(draft, ins);
+      rerender(el);
+      toast('Weggelegt – unten auf „Sichern“ tippen');
     }));
     el.querySelectorAll('[data-refund-add]').forEach((b) => b.addEventListener('click', () => {
       sync(el);
