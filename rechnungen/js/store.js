@@ -37,13 +37,29 @@ async function tx(store, mode, fn) {
 
 const req2p = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 
-export async function loadState() {
+// Liefert den Stand und ein mögliches Problem: 'read' (Speicher gerade nicht lesbar) oder 'corrupt' (Daten beschädigt).
+// Bei einem Problem darf die App NICHT mit leeren Daten weiterspeichern – sonst gehen die echten Daten verloren.
+export async function loadStateChecked() {
+  let raw;
   try {
-    const raw = await tx('kv', 'readonly', (s) => req2p(s.get(KEY)));
-    return raw ? migrate(raw) : emptyState();
+    raw = await tx('kv', 'readonly', (s) => req2p(s.get(KEY)));
   } catch {
-    return emptyState();
+    return { state: emptyState(), problem: 'read' };
   }
+  if (!raw) return { state: emptyState(), problem: null };
+  try {
+    // migrate() ist großzügig und macht aus Unsinn einfach "leer" – deshalb vorher prüfen
+    if (typeof raw !== 'object' || !Array.isArray(raw.invoices)) throw new Error('corrupt');
+    return { state: migrate(raw), problem: null };
+  } catch {
+    // Rohdaten vor dem Neustart retten
+    try { await tx('kv', 'readwrite', (s) => { s.put(raw, `${KEY}.corrupt-${Date.now()}`); }); } catch { /* ignorieren */ }
+    return { state: emptyState(), problem: 'corrupt' };
+  }
+}
+
+export async function loadState() {
+  return (await loadStateChecked()).state;
 }
 
 export async function saveState(state) {
@@ -126,11 +142,27 @@ export async function buildBackup(state, withFiles = true, fetchFile = getFile) 
 export async function restoreBackup(json) {
   const data = typeof json === 'string' ? JSON.parse(json) : json;
   if (data?.arztrechnungen !== 'backup' || !data.state) throw new Error('format');
-  await clearAll();
-  for (const [id, f] of Object.entries(data.files || {})) {
-    await tx('files', 'readwrite', (s) => { const buf = b64ToBuf(f.data); s.put({ type: f.type, name: f.name, size: buf.byteLength, data: buf }, id); });
-  }
+  // Erst alles lesen und prüfen – erst dann schreiben, und zwar in einer einzigen Transaktion:
+  // geht etwas schief, bleibt der alte Stand komplett erhalten.
   const state = migrate(data.state);
-  await saveState(state);
+  const files = Object.entries(data.files || {}).map(([id, f]) => {
+    const buf = b64ToBuf(f.data);
+    return [id, { type: f.type, name: f.name, size: buf.byteLength, data: buf }];
+  });
+  const db = await open();
+  await new Promise((resolve, reject) => {
+    const t = db.transaction(files.length ? ['kv', 'files'] : ['kv'], 'readwrite');
+    t.objectStore('kv').clear();
+    // Eine Sicherung ohne Dateien lässt die vorhandenen Belegfotos in Ruhe
+    if (files.length) {
+      const fs = t.objectStore('files');
+      fs.clear();
+      for (const [id, rec] of files) fs.put(rec, id);
+    }
+    t.objectStore('kv').put(JSON.parse(JSON.stringify(state)), KEY);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
+  });
   return state;
 }

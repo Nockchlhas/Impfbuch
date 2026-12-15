@@ -90,15 +90,28 @@ export function datesIn(line, today) {
 
 const DATE_KEYS = /(rechnungsdatum|rechnungs-datum|rg\.?-?datum|re\.?-?datum|datum der rechnung|belegdatum|ausstellungsdatum|bescheiddatum|datum)/i;
 
+// Zeilen mit Geburts-, Leistungs-, Behandlungs- oder Fälligkeitsdatum sind nie das Rechnungsdatum
+const NOT_INVOICE_DATE = /geburt|geb\.|leistungs|behandlungs|fälligkeit|faelligkeit|zahlungs|valuta/i;
+const SURE_KEYS = /(rechnungsdatum|rechnungs-datum|rg\.?-?datum|re\.?-?datum|datum der rechnung|belegdatum|ausstellungsdatum|bescheiddatum)/i;
+
 export function findDate(ls, today, { keys = DATE_KEYS } = {}) {
   const valid = (d) => d <= today && d >= '1990-01-01';
-  for (let i = 0; i < ls.length; i++) {
-    if (!keys.test(ls[i])) continue;
-    const d = [...datesIn(ls[i], today), ...datesIn(ls[i + 1] || '', today)].filter(valid);
-    if (d.length) return d[0];
-  }
+  const scan = (re) => {
+    for (let i = 0; i < ls.length; i++) {
+      if (!re.test(ls[i]) || NOT_INVOICE_DATE.test(ls[i])) continue;
+      const next = NOT_INVOICE_DATE.test(ls[i + 1] || '') ? '' : ls[i + 1] || '';
+      const d = [...datesIn(ls[i], today), ...datesIn(next, today)].filter(valid);
+      if (d.length) return d[0];
+    }
+    return '';
+  };
+  // Erst eindeutige Schlüsselwörter im ganzen Text, "datum" allein nur als Rückfall
+  const sure = keys === DATE_KEYS ? scan(SURE_KEYS) : '';
+  if (sure) return sure;
+  const found = scan(keys);
+  if (found) return found;
   // Sonst: das späteste Datum (Behandlungsdaten liegen vor dem Rechnungsdatum)
-  const all = ls.flatMap((l) => datesIn(l, today)).filter(valid);
+  const all = ls.filter((l) => !NOT_INVOICE_DATE.test(l)).flatMap((l) => datesIn(l, today)).filter(valid);
   return all.length ? all.sort().pop() : '';
 }
 

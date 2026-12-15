@@ -87,6 +87,7 @@ export function euro(cents, { sign = false } = {}) {
 }
 
 // "1.234,56" / "1234,56" / "1234.56" / "12" / "12,5" → Cent; null bei ungültiger Eingabe, '' → 0
+// Ein Komma mit mehr als 2 Nachkommastellen ("12,345") ist kein gültiger Betrag (wahrscheinlich Tippfehler) → null.
 export function parseEuro(str) {
   let s = String(str ?? '').replace(/[€\s]|EUR/gi, '').trim();
   if (!s) return 0;
@@ -94,14 +95,13 @@ export function parseEuro(str) {
   if (neg) s = s.slice(1);
   const lastComma = s.lastIndexOf(','), lastDot = s.lastIndexOf('.');
   const decPos = Math.max(lastComma, lastDot);
+  const after = decPos >= 0 ? s.length - decPos - 1 : 0;
   let intPart = s, dec = '';
-  if (decPos >= 0 && s.length - decPos - 1 <= 2 && s.length - decPos - 1 > 0) {
-    intPart = s.slice(0, decPos);
-    dec = s.slice(decPos + 1);
-  } else if (decPos >= 0 && s.length - decPos - 1 === 3) {
-    // Nur Tausendertrennzeichen, z. B. "1.234"
-  } else if (decPos === s.length - 1) {
-    intPart = s.slice(0, -1);
+  if (decPos >= 0) {
+    if (after >= 1 && after <= 2) { intPart = s.slice(0, decPos); dec = s.slice(decPos + 1); }
+    else if (after === 0) intPart = s.slice(0, -1);
+    else if (decPos === lastDot && after === 3 && /^\d{1,3}(\.\d{3})+$/.test(s) && !s.includes(',')) { /* Tausenderpunkt: "1.234" */ }
+    else return null;
   }
   intPart = intPart.replace(/[.,]/g, '');
   if (!/^\d+$/.test(intPart || '0') || !/^\d{0,2}$/.test(dec)) return null;
@@ -303,9 +303,10 @@ export function noticeRefunds(state, noticeId) {
 }
 
 // Kandidaten für einen neuen Bescheid: eingereichte/offene Rechnungen des Kostenträgers
-export function noticeCandidates(state, ins, noticeId) {
+// Mit includeDone auch bereits erledigte Rechnungen (für Nachbescheide, z. B. Nachzahlung nach Widerspruch).
+export function noticeCandidates(state, ins, noticeId, { includeDone = false } = {}) {
   return state.invoices
-    .filter((i) => i.refunds.some((r) => r.noticeId === noticeId && noticeId) || i[ins].status === 'submitted' || i[ins].status === 'open')
+    .filter((i) => i.refunds.some((r) => r.noticeId === noticeId && noticeId) || i[ins].status === 'submitted' || i[ins].status === 'open' || (includeDone && i[ins].status === 'done'))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 

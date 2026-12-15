@@ -7,7 +7,7 @@ import { extractInvoice, extractNotice, matchNotice } from './parse.js';
 import { parseImport, isDuplicate } from './importer.js';
 import { buildReportHTML, buildCSV, GROUPS } from './report.js';
 import {
-  loadState, saveState, putFile, getFile, deleteFile, uid, requestPersistence, buildBackup, restoreBackup, clearAll, storageEstimate, b64ToBuf,
+  loadStateChecked, saveState, putFile, getFile, deleteFile, uid, requestPersistence, buildBackup, restoreBackup, clearAll, storageEstimate, b64ToBuf,
 } from './store.js';
 import { makeSnapshot, stamp, makeCode, parseCode, isScriptUrl, makeKey } from './sync.js';
 import { createSync, errorText } from './drive.js';
@@ -37,6 +37,7 @@ const ICON = {
 };
 
 function persist() {
+  if (loadProblem) return; // Daten konnten nicht gelesen werden – nichts überschreiben
   stamp(state, snap);
   snap = makeSnapshot(state);
   saveState(state).then((ok) => { if (!ok) toast('Speichern fehlgeschlagen – Speicher voll?'); });
@@ -191,7 +192,30 @@ function currentTab() {
   return TABS[t] ? t : 'start';
 }
 
+let loadProblem = null;
+
+function renderProblem() {
+  const corrupt = loadProblem === 'corrupt';
+  view.innerHTML = `<header class="head"><div><h1>Arztrechnungen</h1></div></header>
+    <div class="card" style="margin-top:16px"><div class="empty"><div class="big">⚠️</div>
+      <h3>${corrupt ? 'Gespeicherte Daten beschädigt' : 'Daten gerade nicht lesbar'}</h3>
+      <p>${corrupt
+        ? 'Die gespeicherten Daten lassen sich nicht öffnen. Eine Kopie der Rohdaten wurde auf diesem Gerät gesichert. Nichts wurde überschrieben. Du kannst neu beginnen und danach eine Datensicherung wiederherstellen (Mehr) oder dich mit Google Drive verbinden.'
+        : 'Safari hat die Daten gerade nicht herausgegeben. Sie sind sehr wahrscheinlich noch da. Schließe die App ganz und öffne sie neu. Bis dahin wird nichts gespeichert.'}</p></div></div>
+    <div class="btn-stack"><button class="btn block" id="p-reload">Neu laden</button>
+      ${corrupt ? '<button class="btn danger block" id="p-fresh">Leer neu beginnen</button>' : ''}</div>`;
+  view.querySelector('#p-reload').addEventListener('click', () => location.reload());
+  view.querySelector('#p-fresh')?.addEventListener('click', () => {
+    if (!confirm('Leer neu beginnen? Die beschädigten Daten bleiben als Kopie auf dem Gerät.')) return;
+    loadProblem = null;
+    persist();
+    render();
+    drive.run();
+  });
+}
+
 function render() {
+  if (loadProblem) return renderProblem();
   today = todayISO();
   const tab = currentTab();
   document.querySelectorAll('.tabbar a').forEach((a) => {
@@ -1063,6 +1087,7 @@ function openNoticeForm(id, { pick = false, ins = 'bh', file = null, text = '' }
   let total = 0;
   let ocrState = null;
   let showAll = false;
+  let showDone = false;
   let entry;
   // Zuordnung: invoiceId → { on, amount, done, found, via }
   let alloc = new Map();
@@ -1073,7 +1098,7 @@ function openNoticeForm(id, { pick = false, ins = 'bh', file = null, text = '' }
   }
 
   function rematch() {
-    const cands = noticeCandidates(state, notice.ins, notice.id);
+    const cands = noticeCandidates(state, notice.ins, notice.id, { includeDone: showDone });
     if (!ocrText) return;
     const m = matchNotice(ocrText, cands, (inv) => Math.max(0, expected(inv, state.settings)[notice.ins] - refundSum({ ...inv, refunds: inv.refunds.filter((r) => r.noticeId !== notice.id) }, notice.ins)));
     for (const x of m) {
@@ -1109,7 +1134,7 @@ function openNoticeForm(id, { pick = false, ins = 'bh', file = null, text = '' }
   };
 
   const bodyHTML = () => {
-    const cands = noticeCandidates(state, notice.ins, notice.id);
+    const cands = noticeCandidates(state, notice.ins, notice.id, { includeDone: showDone });
     const on = cands.filter((i) => alloc.get(i.id)?.on);
     const off = cands.filter((i) => !alloc.get(i.id)?.on);
     const limit = showAll ? off.length : Math.min(off.length, on.length ? 6 : 12);
@@ -1126,6 +1151,8 @@ function openNoticeForm(id, { pick = false, ins = 'bh', file = null, text = '' }
       ${cands.length ? `<div class="card list">${on.map(candRow).join('')}${off.slice(0, limit).map(candRow).join('')}
         ${off.length > limit ? `<button class="row add-row" id="n-more"><div class="main">Weitere ${off.length - limit} Rechnungen anzeigen</div></button>` : ''}</div>`
         : `<div class="card"><div class="empty"><p>Keine offenen Rechnungen für ${notice.ins === 'bh' ? 'die Beihilfe' : 'die PKV'}. Erfasse zuerst die Rechnungen.</p></div></div>`}
+      <label class="toggle-row" style="margin-top:8px"><div class="main">Auch erledigte Rechnungen zeigen<div class="meta">Für einen Nachbescheid, z. B. Nachzahlung nach Widerspruch</div></div>
+        <span class="switch"><input type="checkbox" id="n-showdone" ${showDone ? 'checked' : ''}><span></span></span></label>
       <div class="card list" style="margin-top:12px">
         <div class="kv total"><span>Summe Erstattung</span><span>${euro(sum)}</span></div>
         ${total ? `<div class="kv"><span>Laut Bescheid erkannt</span><span>${euro(total)} ${total === sum ? `<span class="ok-mark">✓</span>` : pill('orange', `Differenz ${euro(total - sum)}`)}</span></div>` : ''}
@@ -1178,6 +1205,7 @@ function openNoticeForm(id, { pick = false, ins = 'bh', file = null, text = '' }
     }));
     el.querySelectorAll('[data-camount]').forEach((inp) => inp.addEventListener('change', () => { sync(el); rerender(el); }));
     el.querySelector('#n-more')?.addEventListener('click', () => { sync(el); showAll = true; rerender(el); });
+    el.querySelector('#n-showdone')?.addEventListener('change', (e) => { sync(el); showDone = e.target.checked; if (showDone) showAll = true; rerender(el); });
     el.querySelector('[data-file-add]')?.addEventListener('click', async () => {
       sync(el);
       const picked = await pickFile();
@@ -1559,7 +1587,9 @@ async function restoreFromFile() {
       throw new Error('format');
     }
     const n = data.state?.invoices?.length || 0;
-    if (!confirm(`Datensicherung mit ${n} Rechnungen wiederherstellen? Alle aktuellen Daten werden ersetzt${drive.conn ? ' – auch in Google Drive und auf deinen anderen Geräten' : ''}.`)) return;
+    const nFiles = Object.keys(data.files || {}).length;
+    const fotos = nFiles ? ` Die Belegfotos (${nFiles}) werden durch die aus der Sicherung ersetzt.` : ' Die Sicherung enthält keine Belegfotos – die Fotos auf diesem Gerät bleiben erhalten.';
+    if (!confirm(`Datensicherung mit ${n} Rechnungen wiederherstellen? Alle aktuellen Rechnungen und Bescheide werden ersetzt${drive.conn ? ' – auch in Google Drive und auf deinen anderen Geräten' : ''}.${fotos}`)) return;
     state = await restoreBackup(data);
     persist();
     render();
@@ -1613,9 +1643,12 @@ if ('serviceWorker' in navigator) {
 }
 
 (async () => {
-  state = await loadState();
+  const loaded = await loadStateChecked();
+  state = loaded.state;
+  loadProblem = loaded.problem;
   snap = makeSnapshot(state);
   render();
+  if (loadProblem) return; // nichts speichern, nichts mit Google Drive abgleichen
   updateBadge();
   requestPersistence();
   drive.run();
@@ -1625,11 +1658,11 @@ if ('serviceWorker' in navigator) {
 })();
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
+  if (document.visibilityState !== 'visible' || loadProblem) return;
   if (todayISO() !== today) { render(); updateBadge(); }
   drive.schedule(300);
 });
-window.addEventListener('online', () => drive.schedule(300));
+window.addEventListener('online', () => { if (!loadProblem) drive.schedule(300); });
 
 // Für Tests im Browser
 window.__arzt = { get state() { return state; }, get sync() { return drive.status; }, taxYear, bhDeadline };

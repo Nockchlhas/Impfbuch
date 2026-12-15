@@ -56,16 +56,30 @@ export function buildReportHTML(state, year, { today } = {}) {
 
 export function buildCSV(state, year) {
   const y = yearSummary(state, year);
+  // Zellen, die Excel sonst umdeutet: "=", "+", "-", "@" am Anfang (Formel) – mit ' davor entschärfen
+  const safe = (v) => { const s = String(v ?? ''); return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; };
   const cell = (v) => {
     const s = String(v ?? '');
-    return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
+  // Rechnungsnummern als Text ausgeben (="0001534"), damit Excel sie nicht in Zahlen oder Datumswerte verwandelt
+  const text = (v) => (v ? `="${String(v).replace(/"/g, '""')}"` : '');
   const num = (c) => ((c || 0) / 100).toFixed(2).replace('.', ',');
   const rows = [['Gruppe', 'Bezahlt am', 'Rechnungsdatum', 'Leistungserbringer', 'Rechnungsnummer', 'Betrag', 'Erstattung Beihilfe', 'Erstattung PKV', 'Eigenanteil', 'Notiz']];
+  const line = (title, i, open) => {
+    rows.push([title, de(taxDate(i)), de(i.date), i.provider, text(i.number), num(i.amount), num(refundSum(i, 'bh')), num(refundSum(i, 'pkv')), open ? '' : num(remaining(i)), safe(i.note)]);
+  };
   for (const [k, g] of Object.entries(GROUPS)) {
-    for (const i of y.groups[k]) {
-      rows.push([g.title, de(taxDate(i)), de(i.date), i.provider, i.number, num(i.amount), num(refundSum(i, 'bh')), num(refundSum(i, 'pkv')), num(remaining(i)), i.note]);
-    }
+    const list = y.groups[k];
+    if (!list.length) continue;
+    for (const i of list) line(g.title, i, false);
+    const sum = (f) => list.reduce((t, i) => t + f(i), 0);
+    rows.push([`Summe: ${g.title}`, '', '', '', '', num(sum((i) => i.amount)), num(sum((i) => refundSum(i, 'bh'))), num(sum((i) => refundSum(i, 'pkv'))), num(sum(remaining)), '']);
+  }
+  if (y.pending.length) {
+    rows.push([]);
+    for (const i of y.pending) line('Noch nicht abgeschlossen (Erstattung steht aus)', i, true);
+    rows.push(['Noch nicht abgeschlossen – Eigenanteil bisher', '', '', '', '', '', '', '', num(y.pendingSum), '']);
   }
   return '﻿' + rows.map((r) => r.map(cell).join(';')).join('\r\n');
 }

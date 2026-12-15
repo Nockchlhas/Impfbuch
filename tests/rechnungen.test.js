@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   emptyState, normalizeInvoice, parseEuro, euro, expected, remaining, openItems, yearSummary, breSummary,
-  applyNotice, removeNotice, taxYear, invoiceStatus, migrate,
+  applyNotice, removeNotice, taxYear, invoiceStatus, migrate, noticeCandidates,
 } from '../rechnungen/js/model.js';
-import { amountsIn, extractInvoice, extractNotice, matchNotice, detectKind, datesIn } from '../rechnungen/js/parse.js';
+import { amountsIn, extractInvoice, extractNotice, matchNotice, detectKind, datesIn, findDate } from '../rechnungen/js/parse.js';
 import { parseImport } from '../rechnungen/js/importer.js';
 import { buildCSV, buildReportHTML } from '../rechnungen/js/report.js';
 
@@ -316,4 +316,43 @@ test('Import-Code kann vorhandene Rechnungen korrigieren', () => {
   assert.equal(r.corrections[0].date, '2021-02-04');
   assert.equal(r.corrections[0].amount, 83630);
   assert.equal(r.corrections[1].delete, true);
+});
+
+test('Betrag mit drei Nachkommastellen wird abgelehnt, Zahlen im Import runden korrekt', () => {
+  assert.equal(parseEuro('12,345'), null);
+  assert.equal(parseEuro('0,125'), null);
+  assert.equal(parseEuro('1.234'), 123400);
+  assert.equal(parseEuro('1.234,56'), 123456);
+  assert.equal(parseEuro('25,64'), 2564);
+  const s = emptyState();
+  const r = parseImport(JSON.stringify({ arztrechnungen: 'import', invoices: [{ provider: 'Hausarzt', date: '2026-03-01', amount: 8.325 }, { provider: 'Hausarzt', date: '2026-03-02', amount: '12,345' }] }), s, { today, makeId });
+  assert.equal(r.invoices[0].inv.amount, 833);
+  assert.equal(r.invoices[1].ok, false);
+});
+
+test('Rechnungsdatum: Geburtsdatum und Leistungsdatum werden nicht verwechselt', () => {
+  const ls = ['Geburtsdatum: 12.05.1995', 'Leistungsdatum: 03.09.2026', 'Rechnungsdatum: 20.09.2026'];
+  assert.equal(findDate(ls, '2026-12-15'), '2026-09-20');
+  assert.equal(findDate(['Patient', 'Geburtsdatum', '12.05.1995', 'Datum: 21.09.2026'], '2026-12-15'), '2026-09-21');
+});
+
+test('CSV: offene Rechnungen, Text für Nummern, Formeln entschärft, Summen', () => {
+  const s = emptyState();
+  s.invoices.push(inv({ id: 'c1', number: '0001534', date: '2026-02-01', amount: 10000, note: '=1+1', bh: { status: 'done' }, pkv: { status: 'done' }, refunds: [{ id: 'x', ins: 'bh', amount: 3000, date: '2026-03-01', noticeId: '', est: false }, { id: 'y', ins: 'pkv', amount: 3000, date: '2026-03-01', noticeId: '', est: false }] }));
+  s.invoices.push(inv({ id: 'c2', number: '12/2026', date: '2026-04-01', amount: 5000, bh: { status: 'submitted' }, pkv: { status: 'open' } }));
+  const csv = buildCSV(s, 2026);
+  assert.ok(csv.includes(String.raw`"=""0001534"""`));
+  assert.match(csv, /'=1\+1/);
+  assert.match(csv, /Summe: Krankheitskosten/);
+  assert.match(csv, /Noch nicht abgeschlossen/);
+  assert.ok(csv.includes(String.raw`"=""12/2026"""`));
+});
+
+test('Nachbescheid: erledigte Rechnungen lassen sich auf Wunsch zuordnen', () => {
+  const s = emptyState();
+  const done = inv({ id: 'd1', bh: { status: 'done' } });
+  const open = inv({ id: 'o1', bh: { status: 'submitted' } });
+  s.invoices.push(done, open);
+  assert.deepEqual(noticeCandidates(s, 'bh', 'n1').map((i) => i.id), ['o1']);
+  assert.deepEqual(noticeCandidates(s, 'bh', 'n1', { includeDone: true }).map((i) => i.id).sort(), ['d1', 'o1']);
 });

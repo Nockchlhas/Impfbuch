@@ -27,7 +27,7 @@ function toISO(v, today) {
 
 function toCents(v) {
   if (v === undefined || v === null || v === '') return 0;
-  if (typeof v === 'number') return Math.round(v * 100);
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.round(Number((v * 100).toPrecision(12))) : null;
   return parseEuro(v);
 }
 
