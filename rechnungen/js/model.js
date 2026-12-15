@@ -269,6 +269,9 @@ export function applyNotice(state, notice, allocations, makeId) {
     const inv = state.invoices.find((i) => i.id === a.invoiceId);
     if (!inv) continue;
     touched.delete(inv.id);
+    // Eine echte Erstattung ersetzt die Schätzung (z. B. aus der Excel-Liste) desselben Kostenträgers,
+    // sofern diese keinem anderen Bescheid zugeordnet ist.
+    inv.refunds = inv.refunds.filter((r) => !(r.est && r.ins === ins && !r.noticeId));
     inv.refunds.push({ id: makeId(), ins, amount: Math.round(a.amount) || 0, date: notice.date || '', noticeId: notice.id, est: false });
     const st = inv[ins];
     if (!st.submitted) st.submitted = notice.date || '';

@@ -286,3 +286,13 @@ test('Bescheid legt fehlende Rechnungen selbst an (und findet sie beim zweiten B
   assert.deepEqual(r.notices[0].missing, ['X1'], 'ohne Datum und Betrag wird nichts angelegt');
   assert.equal(r.notices[1].allocations[0].invoiceId, made[0].inv.id);
 });
+
+test('Echter Bescheid ersetzt die geschätzte Erstattung statt sie zu verdoppeln', () => {
+  const s = emptyState();
+  const inv = { ...normalizeInvoice({ id: 'a', provider: 'Zahnarzt', number: '1', date: '2026-01-10', amount: 10000, paid: true }),
+    refunds: [{ id: 'r1', ins: 'pkv', amount: 5000, date: '', noticeId: '', est: true }, { id: 'r2', ins: 'bh', amount: 5000, date: '', noticeId: 'nA', est: true }] };
+  s.invoices.push(inv);
+  applyNotice(s, { id: 'nP', ins: 'pkv', date: '2026-02-01', number: 'P' }, [{ invoiceId: 'a', amount: 4000, done: true }], () => 'x1');
+  assert.deepEqual(inv.refunds.filter((r) => r.ins === 'pkv').map((r) => [r.amount, r.est]), [[4000, false]]);
+  assert.equal(inv.refunds.filter((r) => r.ins === 'bh').length, 1, 'Schätzung eines anderen Bescheids bleibt, bis dieser echt vorliegt');
+});

@@ -1,7 +1,7 @@
 // Service Worker der Arztrechnungen: Offline-Betrieb.
 // App-Dateien: Netz zuerst (damit Updates ankommen), Cache als Rückfall.
 // Texterkennung/PDF-Leser (vendor/): einmal laden, dann aus dem Cache (groß, ändert sich nicht).
-const VERSION = 'rechnungen-v3';
+const VERSION = 'rechnungen-v4';
 const VENDOR = 'rechnungen-vendor-v1';
 const SHELL = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
